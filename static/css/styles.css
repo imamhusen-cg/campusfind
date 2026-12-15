@@ -1,9 +1,17 @@
 /*
- * styles.css - Minimal supplementary styles for CampusFind.
+ * styles.css - Global font and supplementary styles for CamFind.
  * Primary layout, colors, and responsive styling are provided by Tailwind CSS (CDN).
  */
 
-/* Smooth scrolling for anchor/view transitions */
 html {
     scroll-behavior: smooth;
+    font-family: "Google Sans", system-ui, -apple-system, sans-serif;
+}
+
+body,
+button,
+input,
+select,
+textarea {
+    font-family: "Google Sans", system-ui, -apple-system, sans-serif;
 }

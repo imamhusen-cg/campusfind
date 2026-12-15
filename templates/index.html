@@ -3,9 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CampusFind — College Lost-and-Found Portal</title>
+    <title>CamFind — College Lost-and-Found Portal</title>
+    <!-- Google Sans font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <!-- Tailwind CSS via CDN for quick prototype (requires internet connection; use compiled build for production) -->
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Google Sans"', 'system-ui', '-apple-system', 'sans-serif'],
+                    }
+                }
+            }
+        };
+    </script>
     <!-- Chart.js for Recovery Analytics -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
@@ -15,15 +30,12 @@
     <!-- Top Navigation Bar -->
     <header class="bg-white border-b border-slate-200 sticky top-0 z-40">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between min-h-[68px] gap-4">
-            <a href="#home" class="flex items-center gap-2.5 text-slate-900 no-underline shrink-0" data-nav="home" aria-label="CampusFind Home">
+            <a href="#home" class="flex items-center gap-2.5 text-slate-900 no-underline shrink-0" data-nav="home" aria-label="CamFind Home">
                 <span class="relative w-9 h-9 bg-indigo-900 rounded-lg inline-flex items-center justify-center shrink-0" aria-hidden="true">
                     <span class="w-3.5 h-3.5 border-2 border-white rounded-full -translate-x-0.5 -translate-y-0.5"></span>
                     <span class="absolute w-2 h-0.5 bg-teal-300 rounded rotate-45 translate-x-1.5 translate-y-1.5"></span>
                 </span>
-                <span class="flex flex-col">
-                    <span class="text-lg font-bold text-indigo-950 leading-tight whitespace-nowrap">CampusFind</span>
-                    <span class="text-[11px] text-slate-500 whitespace-nowrap">Lost something? Let's bring it back.</span>
-                </span>
+                <span class="text-lg font-bold text-indigo-950 leading-tight whitespace-nowrap">CamFind</span>
             </a>
 
             <button class="lg:hidden inline-flex flex-col gap-1 p-2 border border-slate-200 rounded-md bg-white" id="mobileMenuBtn" aria-label="Toggle navigation menu" aria-expanded="false">
@@ -63,7 +75,7 @@
                             Lost something on campus?
                         </h1>
                         <p class="text-slate-600 text-base sm:text-lg max-w-2xl mb-6">
-                            CampusFind complements our Social Welfare Dean's announcements with photo-supported listings,
+                            CamFind complements our Social Welfare Dean's announcements with photo-supported listings,
                             rule-based Smart Matching, campus location filters, and privacy-first claim verification.
                         </p>
                         <div class="flex flex-wrap gap-3">
@@ -135,7 +147,7 @@
                         </span>
                         <h2 class="text-xl font-bold mb-1.5">Automatic Matching When You Report a Lost Item</h2>
                         <p class="text-sm text-indigo-100">
-                            Unlike basic notice boards, CampusFind automatically compares every new Lost report against active Found items
+                            Unlike basic notice boards, CamFind automatically compares every new Lost report against active Found items
                             using <strong>category</strong>, <strong>colour</strong>, <strong>keywords</strong>, <strong>campus location</strong>, and <strong>date proximity</strong>&mdash;and explains why each match was suggested.
                         </p>
                     </div>
@@ -1444,7 +1456,7 @@
     <footer class="bg-white border-t border-slate-200 py-6 mt-10">
         <div class="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-4">
             <div>
-                <strong class="text-indigo-950">CampusFind</strong> &mdash; College Lost-and-Found Portal
+                <strong class="text-indigo-950">CamFind</strong> &mdash; College Lost-and-Found Portal
             </div>
             <div class="flex flex-wrap gap-4 text-sm text-slate-600">
                 <a href="#home" data-nav="home" class="hover:text-indigo-900 hover:underline">Home</a>
