@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta
 from functools import wraps
 from flask import (
     Flask,
+    Response,
     abort,
     jsonify,
     make_response,
@@ -34,10 +35,12 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from db import (
     CAMPUS_LOCATION_OPTIONS,
+    IS_POSTGRES,
     UPLOAD_FOLDER,
     generate_random_alias,
     get_db_connection,
     init_db,
+    insert_returning_id,
 )
 
 app = Flask(__name__)
@@ -195,14 +198,23 @@ def is_valid_image_bytes(header_bytes, ext):
     return False
 
 
-def save_uploaded_images(files):
-    """Validate and save up to MAX_IMAGES_PER_REPORT uploaded image files."""
+def save_uploaded_images(files, conn):
+    """
+    Validate and save up to MAX_IMAGES_PER_REPORT uploaded image files
+    into the persistent database (uploaded_images table) and local cache folder.
+    """
     valid_files = [f for f in files if f and f.filename]
     if len(valid_files) > MAX_IMAGES_PER_REPORT:
         return [], f"You can upload a maximum of {MAX_IMAGES_PER_REPORT} images per report."
 
     saved_filenames = []
     os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+    mime_map = {
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "png": "image/png",
+        "webp": "image/webp",
+    }
 
     for file_obj in valid_files:
         original_name = file_obj.filename or ""
@@ -222,9 +234,23 @@ def save_uploaded_images(files):
             return [], f"File '{original_name}' does not appear to be a valid {ext.upper()} image."
 
         safe_name = f"{uuid.uuid4().hex}.{ext}"
-        dest_path = os.path.join(UPLOAD_FOLDER, safe_name)
-        with open(dest_path, "wb") as out:
-            out.write(data)
+        content_type = mime_map.get(ext, "application/octet-stream")
+
+        # Store in persistent database (survives refresh & serverless redeployment)
+        conn.execute(
+            """
+            INSERT INTO uploaded_images (filename, content_type, data, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (safe_name, content_type, data, datetime.now().isoformat()),
+        )
+
+        # Also write to local disk folder when running locally
+        if not os.environ.get("VERCEL"):
+            dest_path = os.path.join(UPLOAD_FOLDER, safe_name)
+            with open(dest_path, "wb") as out:
+                out.write(data)
+
         saved_filenames.append(safe_name)
 
     return saved_filenames, None
@@ -323,9 +349,27 @@ def index():
 
 @app.route("/uploads/<filename>")
 def serve_uploaded_image(filename):
-    """Safely serve uploaded item images from UPLOAD_FOLDER."""
+    """
+    Safely serve uploaded item images from the persistent database (uploaded_images)
+    with local disk fallback.
+    """
     if not SAFE_FILENAME_REGEX.match(filename):
         abort(404)
+
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            "SELECT content_type, data FROM uploaded_images WHERE filename = ?",
+            (filename,),
+        ).fetchone()
+        if row:
+            resp = Response(bytes(row["data"]), mimetype=row["content_type"])
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            resp.headers["Cache-Control"] = "public, max-age=86400"
+            return resp
+    finally:
+        conn.close()
+
     file_path = os.path.join(UPLOAD_FOLDER, filename)
     if not os.path.isfile(file_path):
         abort(404)
@@ -333,6 +377,20 @@ def serve_uploaded_image(filename):
     response = make_response(send_from_directory(UPLOAD_FOLDER, filename, as_attachment=False))
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+@app.route("/api/health", methods=["GET"])
+def health_check():
+    """Report active database backend and cloud persistence status."""
+    on_vercel = bool(os.environ.get("VERCEL"))
+    return jsonify(
+        {
+            "status": "ok",
+            "database": "postgresql" if IS_POSTGRES else "sqlite",
+            "persistent_cloud": IS_POSTGRES or (not on_vercel),
+            "ephemeral_warning": on_vercel and not IS_POSTGRES,
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -348,13 +406,13 @@ def student_session_status():
     conn = get_db_connection()
     try:
         unread_msgs = conn.execute(
-            "SELECT COUNT(*) FROM messages WHERE recipient_user_id = ? AND is_read = 0",
+            "SELECT COUNT(*) AS cnt FROM messages WHERE recipient_user_id = ? AND is_read = 0",
             (uid,),
-        ).fetchone()[0]
+        ).fetchone()["cnt"]
         unread_notifs = conn.execute(
-            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
+            "SELECT COUNT(*) AS cnt FROM notifications WHERE user_id = ? AND is_read = 0",
             (uid,),
-        ).fetchone()[0]
+        ).fetchone()["cnt"]
         user_row = conn.execute(
             "SELECT community_alias FROM users WHERE id = ?", (uid,)
         ).fetchone()
@@ -430,7 +488,8 @@ def student_register():
         if exists:
             return jsonify({"error": "That username is already taken."}), 409
 
-        cursor = conn.execute(
+        uid = insert_returning_id(
+            conn,
             """
             INSERT INTO users (username, password_hash, display_name, community_alias, is_demo, created_at)
             VALUES (?, ?, ?, ?, 0, ?)
@@ -444,7 +503,6 @@ def student_register():
             ),
         )
         conn.commit()
-        uid = cursor.lastrowid
         session["user_id"] = uid
         session["user_username"] = username
         session["user_name"] = display_name
@@ -482,10 +540,10 @@ def get_stats():
     """Return summary counts for the Home page dashboard cards."""
     conn = get_db_connection()
     try:
-        total = conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
-        lost = conn.execute("SELECT COUNT(*) FROM items WHERE report_type = 'lost'").fetchone()[0]
-        found = conn.execute("SELECT COUNT(*) FROM items WHERE report_type = 'found'").fetchone()[0]
-        returned = conn.execute("SELECT COUNT(*) FROM items WHERE status = 'Returned'").fetchone()[0]
+        total = conn.execute("SELECT COUNT(*) AS cnt FROM items").fetchone()["cnt"]
+        lost = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'lost'").fetchone()["cnt"]
+        found = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'found'").fetchone()["cnt"]
+        returned = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE status = 'Returned'").fetchone()["cnt"]
         return jsonify(
             {
                 "total_reports": total,
@@ -539,12 +597,12 @@ def get_analytics():
     """Return recovery analytics from SQLite without inventing statistics."""
     conn = get_db_connection()
     try:
-        total_reports = conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
-        lost_items = conn.execute("SELECT COUNT(*) FROM items WHERE report_type = 'lost'").fetchone()[0]
-        found_items = conn.execute("SELECT COUNT(*) FROM items WHERE report_type = 'found'").fetchone()[0]
-        returned_items = conn.execute("SELECT COUNT(*) FROM items WHERE status = 'Returned'").fetchone()[0]
-        pending_claims = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'Pending Review'").fetchone()[0]
-        sample_records = conn.execute("SELECT COUNT(*) FROM items WHERE is_sample = 1").fetchone()[0]
+        total_reports = conn.execute("SELECT COUNT(*) AS cnt FROM items").fetchone()["cnt"]
+        lost_items = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'lost'").fetchone()["cnt"]
+        found_items = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'found'").fetchone()["cnt"]
+        returned_items = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE status = 'Returned'").fetchone()["cnt"]
+        pending_claims = conn.execute("SELECT COUNT(*) AS cnt FROM claims WHERE status = 'Pending Review'").fetchone()["cnt"]
+        sample_records = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE is_sample = 1").fetchone()["cnt"]
 
         cat_rows = conn.execute(
             "SELECT category, COUNT(*) AS cnt FROM items GROUP BY category ORDER BY cnt DESC"
@@ -656,8 +714,8 @@ def get_item_detail(item_id):
             return jsonify({"error": "Item not found."}), 404
 
         claim_count = conn.execute(
-            "SELECT COUNT(*) FROM claims WHERE item_id = ?", (item_id,)
-        ).fetchone()[0]
+            "SELECT COUNT(*) AS cnt FROM claims WHERE item_id = ?", (item_id,)
+        ).fetchone()["cnt"]
 
         data = serialize_public_item(row)
         data["claim_count"] = claim_count
@@ -739,10 +797,6 @@ def create_item():
     if errors:
         return jsonify({"error": "Validation failed.", "fields": errors}), 400
 
-    saved_filenames, img_error = save_uploaded_images(uploaded_files)
-    if img_error:
-        return jsonify({"error": img_error, "fields": {"images": img_error}}), 400
-
     conn = get_db_connection()
     try:
         two_mins_ago = (datetime.now() - timedelta(minutes=2)).isoformat()
@@ -756,11 +810,6 @@ def create_item():
             (report_type, title, item_date, location, two_mins_ago),
         ).fetchone()
         if duplicate:
-            for fn in saved_filenames:
-                try:
-                    os.remove(os.path.join(UPLOAD_FOLDER, fn))
-                except OSError:
-                    pass
             return (
                 jsonify(
                     {
@@ -770,11 +819,16 @@ def create_item():
                 409,
             )
 
+        saved_filenames, img_error = save_uploaded_images(uploaded_files, conn)
+        if img_error:
+            return jsonify({"error": img_error, "fields": {"images": img_error}}), 400
+
         reference_code = generate_reference_code(conn, "CF", "items", "reference_code")
         created_at = datetime.now().isoformat()
         reporter_user_id = session.get("user_id")
 
-        cursor = conn.execute(
+        new_item_id = insert_returning_id(
+            conn,
             """
             INSERT INTO items (
                 reference_code, report_type, title, category, item_date,
@@ -804,7 +858,7 @@ def create_item():
         session["my_report_refs"] = my_refs
 
         new_row = conn.execute(
-            "SELECT * FROM items WHERE id = ?", (cursor.lastrowid,)
+            "SELECT * FROM items WHERE id = ?", (new_item_id,)
         ).fetchone()
 
         smart_matches = find_smart_matches(conn, new_row) if report_type == "lost" else []
@@ -1487,11 +1541,11 @@ def admin_review_claim(claim_id):
         elif new_claim_status == "Rejected":
             other_active = conn.execute(
                 """
-                SELECT COUNT(*) FROM claims
+                SELECT COUNT(*) AS cnt FROM claims
                 WHERE item_id = ? AND id != ? AND status IN ('Pending Review', 'Verified')
                 """,
                 (claim["item_id"], claim_id),
-            ).fetchone()[0]
+            ).fetchone()["cnt"]
             if other_active == 0:
                 conn.execute(
                     """
@@ -1672,7 +1726,8 @@ def create_community_post():
         uid = session.get("user_id")
         now_iso = datetime.now().isoformat()
 
-        cursor = conn.execute(
+        new_post_id = insert_returning_id(
+            conn,
             """
             INSERT INTO community_posts (
                 author_alias, user_id, category, title, body, helpful_count, report_count, status, is_sample, created_at
@@ -1681,7 +1736,7 @@ def create_community_post():
             (alias, uid, category, title, body, now_iso),
         )
         conn.commit()
-        return jsonify({"message": "Post published anonymously.", "id": cursor.lastrowid, "alias": alias}), 201
+        return jsonify({"message": "Post published anonymously.", "id": new_post_id, "alias": alias}), 201
     finally:
         conn.close()
 

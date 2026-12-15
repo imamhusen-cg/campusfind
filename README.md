@@ -13,7 +13,17 @@ CampusFind is a responsive full-stack College Lost-and-Found Portal designed to 
 - **Chart.js (via CDN)** — recovery analytics charts
 - **Vanilla JavaScript** (`static/js/app.js`)
 - **Python Flask** (`app.py`)
-- **SQLite** (`db.py` / `campusfind.db`)
+- **SQLite / PostgreSQL** (`db.py` + `pg8000`) — uses local SQLite (`campusfind.db`) automatically in VS Code, and PostgreSQL (`DATABASE_URL` / `POSTGRES_URL`) for persistent cloud deployment on Vercel.
+
+---
+
+## Persistent Storage & Vercel Deployment
+
+- **Local Development:** Reports, claims, messages, community posts, and uploaded images (`uploaded_images` table + `uploads/` cache) are saved persistently in `campusfind.db`.
+- **Vercel Serverless Deployment:** Vercel's local filesystem is read-only outside `/tmp`, and `/tmp` is ephemeral across cold starts and redeployments. For **true persistence on Vercel**, add a PostgreSQL database (for example, **Neon Postgres** from the Vercel Marketplace) and set:
+  - `DATABASE_URL` = your PostgreSQL connection string (`postgresql://...`)
+  - `CAMPUSFIND_SECRET_KEY` = a strong random secret string for Flask sessions
+- When `DATABASE_URL` is set, CampusFind automatically initializes all PostgreSQL tables on startup and stores uploaded photos in the `uploaded_images` table so they remain accessible after page refreshes and redeployments.
 
 ---
 
