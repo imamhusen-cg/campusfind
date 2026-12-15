@@ -138,6 +138,13 @@ def parse_image_paths(raw_json):
     return []
 
 
+def format_image_url(path):
+    """Map stored image path to either /static/sample_images/ or /uploads/."""
+    if path.startswith("sample/"):
+        return f"/static/sample_images/{path[7:]}"
+    return f"/uploads/{path}"
+
+
 def serialize_public_item(row):
     """
     Convert a database row into a public-safe dictionary.
@@ -154,7 +161,7 @@ def serialize_public_item(row):
         "location": row["location"],
         "location_zone": row["location_zone"],
         "description": row["description"],
-        "image_urls": [f"/uploads/{name}" for name in filenames],
+        "image_urls": [format_image_url(name) for name in filenames],
         "status": row["status"],
         "has_owner_account": bool(row["reporter_user_id"]),
         "is_sample": bool(row["is_sample"]),
@@ -1322,7 +1329,7 @@ def admin_list_items():
         for r in rows:
             item = dict(r)
             item["is_sample"] = bool(item["is_sample"])
-            item["image_urls"] = [f"/uploads/{name}" for name in parse_image_paths(r["image_paths"])]
+            item["image_urls"] = [format_image_url(name) for name in parse_image_paths(r["image_paths"])]
             items.append(item)
         return jsonify({"items": items})
     finally:
