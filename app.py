@@ -355,12 +355,16 @@ def student_session_status():
             "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
             (uid,),
         ).fetchone()[0]
+        user_row = conn.execute(
+            "SELECT community_alias FROM users WHERE id = ?", (uid,)
+        ).fetchone()
         return jsonify(
             {
                 "authenticated": True,
                 "id": uid,
                 "username": session.get("user_username"),
                 "display_name": session.get("user_name"),
+                "community_alias": user_row["community_alias"] if user_row else session.get("community_alias"),
                 "is_demo": bool(session.get("user_is_demo", True)),
                 "unread_count": unread_msgs + unread_notifs,
             }
@@ -1041,8 +1045,10 @@ def get_user_inbox():
                 i.title AS item_title,
                 i.status AS item_status,
                 i.report_type AS item_type,
-                su.display_name AS sender_name,
-                ru.display_name AS recipient_name
+                i.location_zone AS item_zone,
+                i.image_paths AS item_image_paths,
+                su.community_alias AS sender_alias,
+                ru.community_alias AS recipient_alias
             FROM messages m
             JOIN items i ON m.item_id = i.id
             JOIN users su ON m.sender_user_id = su.id
@@ -1057,26 +1063,39 @@ def get_user_inbox():
         threads_map = {}
         for r in msg_rows:
             other_id = r["recipient_user_id"] if r["sender_user_id"] == uid else r["sender_user_id"]
-            other_name = r["recipient_name"] if r["sender_user_id"] == uid else r["sender_name"]
+            other_alias = r["recipient_alias"] if r["sender_user_id"] == uid else r["sender_alias"]
             thread_key = f"{r['item_id']}:{other_id}"
 
             if thread_key not in threads_map:
+                imgs = parse_image_paths(r["item_image_paths"])
                 threads_map[thread_key] = {
+                    "thread_key": thread_key,
                     "item_id": r["item_id"],
                     "item_reference": r["item_reference"],
                     "item_title": r["item_title"],
                     "item_status": r["item_status"],
                     "item_type": r["item_type"],
+                    "item_zone": r["item_zone"],
+                    "item_image_url": format_image_url(imgs[0]) if imgs else None,
                     "other_user_id": other_id,
-                    "other_user_name": other_name,
+                    "other_user_alias": other_alias,
+                    "unread_count": 0,
+                    "last_message": "",
+                    "last_timestamp": r["created_at"],
                     "messages": [],
                 }
 
+            is_unread = (r["recipient_user_id"] == uid) and (not bool(r["is_read"]))
+            if is_unread:
+                threads_map[thread_key]["unread_count"] += 1
+
+            threads_map[thread_key]["last_message"] = r["body"]
+            threads_map[thread_key]["last_timestamp"] = r["created_at"]
             threads_map[thread_key]["messages"].append(
                 {
                     "id": r["id"],
                     "is_mine": r["sender_user_id"] == uid,
-                    "sender_name": r["sender_name"],
+                    "sender_alias": r["sender_alias"],
                     "message_type": r["message_type"],
                     "body": r["body"],
                     "is_read": bool(r["is_read"]),

@@ -31,6 +31,9 @@
         adminAuthenticated: false,
         studentAuthenticated: false,
         studentUser: null,
+        inboxThreads: [],
+        activeThreadKey: null,
+        activeInboxTab: "messages",
         selectedFiles: [], // Array of File objects for Report form
         replaceIndex: null,
         leafletMap: null,
@@ -1389,8 +1392,42 @@
     }
 
     // -----------------------------------------------------------------------
-    // Private Student Inbox, Notifications & Auth
+    // Modern Inbox Dashboard (Messages, Notifications, My Claims + Demo Modal)
     // -----------------------------------------------------------------------
+    function formatTimeShort(isoString) {
+        if (!isoString) return "";
+        const d = new Date(isoString);
+        if (Number.isNaN(d.getTime())) return "";
+        return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    }
+
+    function openInboxAuthModal() {
+        $("#studentLoginError").classList.add("hidden");
+        $("#studentRegError").classList.add("hidden");
+        $("#inboxAuthModal").classList.remove("hidden");
+    }
+
+    function closeInboxAuthModal() {
+        $("#inboxAuthModal").classList.add("hidden");
+    }
+
+    function switchInboxTab(tabName) {
+        state.activeInboxTab = tabName;
+        $$(".inbox-tab-btn").forEach((btn) => {
+            const active = btn.dataset.inboxTab === tabName;
+            btn.setAttribute("aria-selected", String(active));
+            btn.classList.toggle("border-indigo-900", active);
+            btn.classList.toggle("text-indigo-900", active);
+            btn.classList.toggle("font-semibold", active);
+            btn.classList.toggle("border-transparent", !active);
+            btn.classList.toggle("text-slate-600", !active);
+        });
+
+        $$(".inbox-tab-panel").forEach((panel) => {
+            panel.classList.toggle("hidden", panel.id !== `inboxTab-${tabName}`);
+        });
+    }
+
     async function checkStudentSession() {
         try {
             const info = await apiRequest("/api/auth/session");
@@ -1416,124 +1453,213 @@
     async function loadInboxView() {
         const info = await checkStudentSession();
         if (!info.authenticated) {
-            $("#studentAuthPanel").classList.remove("hidden");
+            $("#inboxUnauthState").classList.remove("hidden");
             $("#studentInboxWorkspace").classList.add("hidden");
-            $("#studentUserBar").classList.add("hidden");
+            $("#studentAliasPill").classList.add("hidden");
+            $("#studentLogoutBtn").classList.add("hidden");
+            $("#refreshInboxBtn").classList.add("hidden");
+            $("#openInboxAuthBtn").textContent = "Sign In / Demo Mode";
+            $("#tabMessagesBadge").classList.add("hidden");
+            $("#tabNotifsBadge").classList.add("hidden");
+            $("#tabClaimsBadge").classList.add("hidden");
             return;
         }
 
-        $("#studentAuthPanel").classList.add("hidden");
+        $("#inboxUnauthState").classList.add("hidden");
         $("#studentInboxWorkspace").classList.remove("hidden");
-        $("#studentUserBar").classList.remove("hidden");
-        $("#studentUserLabel").textContent = `Signed in as ${info.display_name}`;
+        $("#studentAliasPill").classList.remove("hidden");
+        $("#studentAliasPill").textContent = `Alias: ${info.community_alias || info.username}${info.is_demo ? " (Demo Mode)" : ""}`;
+        $("#studentLogoutBtn").classList.remove("hidden");
+        $("#refreshInboxBtn").classList.remove("hidden");
+        $("#openInboxAuthBtn").textContent = "Switch Account";
 
         try {
             const data = await apiRequest("/api/inbox");
-            renderStudentNotifications(data.notifications || []);
-            renderStudentThreads(data.threads || []);
-            renderStudentClaims(data.my_claims || []);
+            state.inboxThreads = data.threads || [];
+            const notifs = data.notifications || [];
+            const claims = data.my_claims || [];
+
+            // Update tab badges
+            const unreadThreadMsgs = state.inboxThreads.reduce((acc, t) => acc + (t.unread_count || 0), 0);
+            const unreadNotifs = notifs.filter((n) => !n.is_read).length;
+
+            $("#tabMessagesBadge").textContent = unreadThreadMsgs;
+            $("#tabMessagesBadge").classList.toggle("hidden", unreadThreadMsgs === 0);
+
+            $("#tabNotifsBadge").textContent = unreadNotifs;
+            $("#tabNotifsBadge").classList.toggle("hidden", unreadNotifs === 0);
+
+            $("#tabClaimsBadge").textContent = claims.length;
+            $("#tabClaimsBadge").classList.toggle("hidden", claims.length === 0);
+
+            renderInboxThreads();
+            renderStudentNotifications(notifs);
+            renderStudentClaims(claims);
         } catch (err) {
             showToast(err.message, "error");
         }
     }
 
+    function renderInboxThreads() {
+        const threads = state.inboxThreads;
+        const emptyBox = $("#inboxMessagesEmpty");
+        const twoCol = $("#inboxTwoCol");
+        const list = $("#inboxConversationList");
+        $("#threadCountLabel").textContent = String(threads.length);
+
+        if (!threads.length) {
+            emptyBox.classList.remove("hidden");
+            twoCol.classList.add("hidden");
+            return;
+        }
+
+        emptyBox.classList.add("hidden");
+        twoCol.classList.remove("hidden");
+
+        // Auto-select first thread if none active or active no longer exists
+        if (!state.activeThreadKey || !threads.some((t) => t.thread_key === state.activeThreadKey)) {
+            state.activeThreadKey = threads[0].thread_key;
+        }
+
+        list.innerHTML = threads
+            .map((t) => {
+                const isSelected = t.thread_key === state.activeThreadKey;
+                const thumb = t.item_image_url
+                    ? `<img src="${escapeHtml(t.item_image_url)}" alt="" class="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0">`
+                    : `<div class="w-11 h-11 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-[10px] text-slate-400 shrink-0">Item</div>`;
+                const unreadDot =
+                    t.unread_count > 0
+                        ? `<span class="w-2.5 h-2.5 rounded-full bg-teal-600 shrink-0" title="Unread messages"></span>`
+                        : "";
+
+                return `
+                    <button type="button" class="inbox-thread-item w-full text-left p-3.5 flex items-start gap-3 transition ${
+                        isSelected ? "bg-indigo-50/80 border-l-4 border-l-indigo-900" : "bg-white hover:bg-slate-50"
+                    }" data-thread-key="${escapeHtml(t.thread_key)}">
+                        ${thumb}
+                        <div class="flex-1 min-w-0">
+                            <div class="flex items-center justify-between gap-2">
+                                <strong class="text-xs font-bold text-indigo-950 truncate">${escapeHtml(t.other_user_alias)}</strong>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                    <span class="text-[10px] text-slate-400">${escapeHtml(formatTimeShort(t.last_timestamp))}</span>
+                                    ${unreadDot}
+                                </div>
+                            </div>
+                            <div class="text-[11px] font-medium text-slate-700 truncate">${escapeHtml(t.item_title)} <span class="font-mono text-slate-400">(${escapeHtml(t.item_reference)})</span></div>
+                            <p class="text-xs text-slate-500 truncate mt-0.5">${escapeHtml(t.last_message)}</p>
+                        </div>
+                    </button>
+                `;
+            })
+            .join("");
+
+        list.querySelectorAll(".inbox-thread-item").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                state.activeThreadKey = btn.dataset.threadKey;
+                renderInboxThreads();
+                // On mobile, show right pane
+                $("#inboxThreadListPane").classList.add("hidden", "lg:flex");
+                $("#inboxActiveThreadPane").classList.remove("hidden");
+            });
+        });
+
+        renderActiveThread();
+    }
+
+    function renderActiveThread() {
+        const thread = state.inboxThreads.find((t) => t.thread_key === state.activeThreadKey);
+        if (!thread) {
+            $("#inboxNoThreadSelected").classList.remove("hidden");
+            $("#inboxActiveThreadContent").classList.add("hidden");
+            return;
+        }
+
+        $("#inboxNoThreadSelected").classList.add("hidden");
+        $("#inboxActiveThreadContent").classList.remove("hidden");
+
+        $("#activeThreadAlias").textContent = thread.other_user_alias;
+        $("#activeThreadRef").textContent = thread.item_reference;
+        $("#activeThreadItemTitle").textContent = thread.item_title;
+        $("#activeThreadZone").textContent = thread.item_zone || "Campus";
+
+        const statusEl = $("#activeThreadStatus");
+        statusEl.textContent = thread.item_status;
+        statusEl.className = `inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ${getStatusBadgeClasses(thread.item_status)}`;
+
+        $("#activeThreadThumb").innerHTML = thread.item_image_url
+            ? `<img src="${escapeHtml(thread.item_image_url)}" alt="" class="w-full h-full object-cover">`
+            : `<div class="w-full h-full flex items-center justify-center text-[10px] text-slate-400">Item</div>`;
+
+        $("#activeThreadViewItemBtn").onclick = () => openItemModal(thread.item_id);
+
+        const bubbles = $("#inboxMessageBubbles");
+        bubbles.innerHTML = thread.messages
+            .map((m) => {
+                const timeStr = formatTimeShort(m.created_at);
+                if (m.is_mine) {
+                    return `
+                        <div class="flex flex-col items-end">
+                            <div class="max-w-[82%] bg-indigo-900 text-white rounded-2xl rounded-br-sm px-4 py-2.5 text-sm shadow-sm">
+                                <p>${escapeHtml(m.body)}</p>
+                            </div>
+                            <span class="text-[10px] text-slate-400 mt-1">${escapeHtml(timeStr)}</span>
+                        </div>
+                    `;
+                }
+                return `
+                    <div class="flex flex-col items-start">
+                        <div class="max-w-[82%] bg-white border border-slate-200 text-slate-800 rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm shadow-sm">
+                            <div class="text-[11px] font-semibold text-teal-700 mb-0.5">${escapeHtml(m.sender_alias)}</div>
+                            <p>${escapeHtml(m.body)}</p>
+                        </div>
+                        <span class="text-[10px] text-slate-400 mt-1">${escapeHtml(timeStr)}</span>
+                    </div>
+                `;
+            })
+            .join("");
+
+        bubbles.scrollTop = bubbles.scrollHeight;
+    }
+
     function renderStudentNotifications(notifs) {
         const list = $("#studentNotificationsList");
         if (!notifs.length) {
-            list.innerHTML = `<p class="text-xs text-slate-500">No notifications yet.</p>`;
+            list.innerHTML = `<div class="text-center py-8 text-sm text-slate-500">No notifications yet.</div>`;
             return;
         }
         list.innerHTML = notifs
             .map(
                 (n) => `
-                <div class="p-3 rounded-lg border ${n.is_read ? "bg-slate-50 border-slate-200" : "bg-teal-50/70 border-teal-200"}">
-                    <div class="flex items-center justify-between gap-2">
-                        <strong class="text-xs text-indigo-950">${escapeHtml(n.title)}</strong>
-                        ${!n.is_read ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-600 text-white">New</span>' : ""}
+                <div class="p-3.5 rounded-xl border ${n.is_read ? "bg-slate-50 border-slate-200" : "bg-teal-50/70 border-teal-200"} flex items-start justify-between gap-3">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <strong class="text-sm text-indigo-950">${escapeHtml(n.title)}</strong>
+                            ${!n.is_read ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-600 text-white">New</span>' : ""}
+                        </div>
+                        <p class="text-xs text-slate-700 mt-1">${escapeHtml(n.message)}</p>
+                        <span class="text-[10px] text-slate-400 block mt-1">${escapeHtml(formatTimeShort(n.created_at))}</span>
                     </div>
-                    <p class="text-xs text-slate-700 mt-1">${escapeHtml(n.message)}</p>
+                    ${n.item_id ? `<button type="button" class="notif-view-item-btn px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-indigo-900 text-xs font-semibold shrink-0" data-item-id="${n.item_id}">View Item</button>` : ""}
                 </div>
             `
             )
             .join("");
-    }
 
-    function renderStudentThreads(threads) {
-        const list = $("#studentThreadsList");
-        if (!threads.length) {
-            list.innerHTML = `<p class="text-xs text-slate-500">No private conversations yet. When someone finds your lost item or a claim is approved, messages appear here.</p>`;
-            return;
-        }
-        list.innerHTML = threads
-            .map((t) => {
-                const msgsHtml = t.messages
-                    .map(
-                        (m) => `
-                        <div class="p-2.5 rounded-lg text-xs ${
-                            m.is_mine
-                                ? "bg-indigo-900 text-white ml-6"
-                                : "bg-slate-100 text-slate-800 mr-6"
-                        }">
-                            <div class="font-semibold opacity-80 mb-0.5">${escapeHtml(m.sender_name)}</div>
-                            <div>${escapeHtml(m.body)}</div>
-                        </div>
-                    `
-                    )
-                    .join("");
-
-                return `
-                    <article class="border border-slate-200 rounded-xl p-4 bg-slate-50">
-                        <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
-                            <div class="text-xs">
-                                <span class="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-200">${escapeHtml(t.item_reference)}</span>
-                                <strong class="text-indigo-950 ml-1">${escapeHtml(t.item_title)}</strong>
-                                <span class="text-slate-500 ml-1">&bull; with ${escapeHtml(t.other_user_name)}</span>
-                            </div>
-                            <span class="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ${getStatusBadgeClasses(t.item_status)}">${escapeHtml(t.item_status)}</span>
-                        </div>
-                        <div class="space-y-2 mb-3 max-h-56 overflow-y-auto">${msgsHtml}</div>
-                        <form class="thread-reply-form flex gap-2" data-item-id="${t.item_id}" data-recipient-id="${t.other_user_id}">
-                            <input type="text" required maxlength="800" placeholder="Write a private reply to coordinate collection..."
-                                class="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:border-indigo-900">
-                            <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
-                                Send
-                            </button>
-                        </form>
-                    </article>
-                `;
-            })
-            .join("");
-
-        list.querySelectorAll(".thread-reply-form").forEach((form) => {
-            form.addEventListener("submit", async (e) => {
-                e.preventDefault();
-                const input = form.querySelector("input");
-                const body = input.value.trim();
-                if (body.length < 2) return;
-
-                try {
-                    await apiRequest("/api/messages/reply", {
-                        method: "POST",
-                        body: JSON.stringify({
-                            item_id: Number(form.dataset.itemId),
-                            recipient_user_id: Number(form.dataset.recipientId),
-                            body,
-                        }),
-                    });
-                    input.value = "";
-                    showToast("Reply sent!", "success");
-                    await loadInboxView();
-                } catch (err) {
-                    showToast(err.message, "error");
-                }
-            });
+        list.querySelectorAll(".notif-view-item-btn").forEach((btn) => {
+            btn.addEventListener("click", () => openItemModal(Number(btn.dataset.itemId)));
         });
     }
 
     function renderStudentClaims(claims) {
         const list = $("#studentClaimsList");
         if (!claims.length) {
-            list.innerHTML = `<p class="text-xs text-slate-500">You have not submitted any ownership claims while signed in.</p>`;
+            list.innerHTML = `
+                <div class="text-center py-8">
+                    <p class="text-sm text-slate-500 mb-3">You have not submitted any ownership claims yet.</p>
+                    <button type="button" class="claims-browse-btn px-4 py-2 rounded-lg bg-indigo-900 text-white text-xs font-semibold">Browse Lost &amp; Found Items</button>
+                </div>
+            `;
+            list.querySelector(".claims-browse-btn").addEventListener("click", () => navigateTo("browse"));
             return;
         }
         list.innerHTML = claims
@@ -1545,24 +1671,80 @@
                         ? "bg-red-100 text-red-800"
                         : "bg-amber-100 text-amber-800";
                 return `
-                    <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 bg-slate-50 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-3 p-4 rounded-xl border border-slate-200 bg-slate-50 text-sm">
                         <div>
-                            <strong class="font-mono text-indigo-950">${escapeHtml(c.claim_reference)}</strong>
-                            &bull; ${escapeHtml(c.item_reference)} (${escapeHtml(c.item_title)})
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <strong class="font-mono text-xs text-indigo-950">${escapeHtml(c.claim_reference)}</strong>
+                                <span class="text-slate-700 font-semibold">${escapeHtml(c.item_title)}</span>
+                                <span class="font-mono text-xs text-slate-500">(${escapeHtml(c.item_reference)})</span>
+                            </div>
                             ${
                                 c.claim_status === "Verified"
-                                    ? `<div class="text-emerald-800 font-medium mt-1">Approved! Please collect at the College Lost-and-Found Desk / Social Welfare Dean's Office (subject to college approval).</div>`
+                                    ? `<div class="text-xs text-emerald-800 font-medium mt-1">Approved! Arrange collection at the College Lost-and-Found Desk / Social Welfare Dean's Office (subject to college approval).</div>`
                                     : ""
                             }
                         </div>
-                        <span class="inline-block font-semibold px-2.5 py-0.5 rounded-full ${badgeCls}">${escapeHtml(c.claim_status)}</span>
+                        <div class="flex items-center gap-2">
+                            <span class="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full ${badgeCls}">${escapeHtml(c.claim_status)}</span>
+                            <button type="button" class="claim-view-item-btn px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-indigo-900 text-xs font-semibold" data-item-id="${c.item_id}">
+                                View Item
+                            </button>
+                        </div>
                     </div>
                 `;
             })
             .join("");
+
+        list.querySelectorAll(".claim-view-item-btn").forEach((btn) => {
+            btn.addEventListener("click", () => openItemModal(Number(btn.dataset.itemId)));
+        });
     }
 
     function setupInbox() {
+        $("#openInboxAuthBtn").addEventListener("click", openInboxAuthModal);
+        $("#emptyOpenAuthBtn").addEventListener("click", openInboxAuthModal);
+        $("#closeInboxAuthBtn").addEventListener("click", closeInboxAuthModal);
+        $("#inboxAuthModal").addEventListener("click", (e) => {
+            if (e.target === $("#inboxAuthModal")) closeInboxAuthModal();
+        });
+
+        $$(".inbox-tab-btn").forEach((btn) => {
+            btn.addEventListener("click", () => switchInboxTab(btn.dataset.inboxTab));
+        });
+
+        $("#mobileBackToThreadsBtn").addEventListener("click", () => {
+            $("#inboxThreadListPane").classList.remove("hidden");
+        });
+
+        $("#inboxComposerForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const thread = state.inboxThreads.find((t) => t.thread_key === state.activeThreadKey);
+            if (!thread) return;
+
+            const input = $("#inboxComposerInput");
+            const sendBtn = $("#inboxComposerSendBtn");
+            const body = input.value.trim();
+            if (body.length < 2) return;
+
+            sendBtn.disabled = true;
+            try {
+                await apiRequest("/api/messages/reply", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        item_id: thread.item_id,
+                        recipient_user_id: thread.other_user_id,
+                        body,
+                    }),
+                });
+                input.value = "";
+                await loadInboxView();
+            } catch (err) {
+                showToast(err.message, "error");
+            } finally {
+                sendBtn.disabled = false;
+            }
+        });
+
         async function doStudentLogin(username, password) {
             const errBox = $("#studentLoginError");
             errBox.classList.add("hidden");
@@ -1571,7 +1753,8 @@
                     method: "POST",
                     body: JSON.stringify({ username, password }),
                 });
-                showToast("Signed in to Student Inbox.", "success");
+                closeInboxAuthModal();
+                showToast("Signed in to Inbox.", "success");
                 await loadInboxView();
             } catch (err) {
                 errBox.textContent = err.message;
@@ -1603,6 +1786,7 @@
                         password: $("#regPassword").value,
                     }),
                 });
+                closeInboxAuthModal();
                 showToast("Account created & signed in!", "success");
                 await loadInboxView();
             } catch (err) {
@@ -1613,7 +1797,9 @@
 
         $("#studentLogoutBtn").addEventListener("click", async () => {
             await apiRequest("/api/auth/logout", { method: "POST" });
-            showToast("Signed out of Student Inbox.");
+            state.inboxThreads = [];
+            state.activeThreadKey = null;
+            showToast("Signed out of Inbox.");
             await loadInboxView();
         });
 
