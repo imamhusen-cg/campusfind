@@ -268,6 +268,7 @@ def find_smart_matches(conn, lost_item):
         """
         SELECT * FROM items
         WHERE report_type = 'found'
+          AND is_archived = 0
           AND status NOT IN ('Returned', 'Closed')
           AND id != ?
         ORDER BY item_date DESC, id DESC
@@ -540,9 +541,9 @@ def get_stats():
     """Return summary counts for the Home page dashboard cards."""
     conn = get_db_connection()
     try:
-        total = conn.execute("SELECT COUNT(*) AS cnt FROM items").fetchone()["cnt"]
-        lost = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'lost'").fetchone()["cnt"]
-        found = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'found'").fetchone()["cnt"]
+        total = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE is_archived = 0").fetchone()["cnt"]
+        lost = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE is_archived = 0 AND report_type = 'lost'").fetchone()["cnt"]
+        found = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE is_archived = 0 AND report_type = 'found'").fetchone()["cnt"]
         returned = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE status = 'Returned'").fetchone()["cnt"]
         return jsonify(
             {
@@ -579,7 +580,7 @@ def get_my_reports():
     conn = get_db_connection()
     try:
         rows = conn.execute(
-            f"SELECT * FROM items WHERE {where_sql} ORDER BY id DESC",
+            f"SELECT * FROM items WHERE is_archived = 0 AND ({where_sql}) ORDER BY id DESC",
             params,
         ).fetchall()
         return jsonify(
@@ -604,7 +605,7 @@ def get_analytics():
     category = (request.args.get("category") or "").strip()
     report_type = (request.args.get("type") or "").strip().lower()
 
-    clauses = []
+    clauses = ["(is_archived = 0 OR status = 'Returned')"]
     params = []
 
     if start_date:
@@ -751,7 +752,7 @@ def list_items():
     sort_order = (request.args.get("sort") or "newest").strip().lower()
     limit_param = request.args.get("limit", type=int)
 
-    clauses = []
+    clauses = ["is_archived = 0"]
     params = []
 
     if search_q:
@@ -807,6 +808,269 @@ def get_item_detail(item_id):
         data = serialize_public_item(row)
         data["claim_count"] = claim_count
         return jsonify({"item": data})
+    finally:
+        conn.close()
+
+
+def cleanup_unused_images(conn, filenames):
+    """Safely remove user-uploaded images from DB and disk when no longer referenced."""
+    for fn in filenames:
+        if not fn or fn.startswith("sample/"):
+            continue
+        conn.execute("DELETE FROM uploaded_images WHERE filename = ?", (fn,))
+        disk_path = os.path.join(UPLOAD_FOLDER, fn)
+        if os.path.isfile(disk_path):
+            try:
+                os.remove(disk_path)
+            except OSError:
+                pass
+
+
+@app.route("/api/items/<int:item_id>", methods=["PATCH"])
+@user_required
+def update_user_item(item_id):
+    """
+    Allow an authenticated student to edit ONLY their own active report.
+    Enforces ownership and restricts editing of Returned, Closed, or Claim Submitted items.
+    """
+    uid = session.get("user_id")
+    if request.content_type and "multipart/form-data" in request.content_type:
+        payload = request.form
+        uploaded_files = request.files.getlist("images")
+        remove_raw = payload.get("remove_images") or "[]"
+    else:
+        payload = request.get_json(silent=True) or {}
+        uploaded_files = []
+        remove_raw = json.dumps(payload.get("remove_images") or [])
+
+    conn = get_db_connection()
+    try:
+        item = conn.execute(
+            "SELECT * FROM items WHERE id = ? AND is_archived = 0", (item_id,)
+        ).fetchone()
+        if not item:
+            return jsonify({"error": "Report not found."}), 404
+        if item["reporter_user_id"] != uid:
+            return jsonify({"error": "You are not authorized to edit another student's report."}), 403
+        if item["status"] in ("Returned", "Closed", "Claim Submitted"):
+            return (
+                jsonify(
+                    {
+                        "error": f"Reports marked '{item['status']}' cannot be edited directly. Please request staff assistance."
+                    }
+                ),
+                400,
+            )
+
+        title = (payload.get("title") or item["title"]).strip()
+        category = (payload.get("category") or item["category"]).strip()
+        item_date = (payload.get("item_date") or item["item_date"]).strip()
+        location_zone = (payload.get("location_zone") or item["location_zone"]).strip()
+        location = (payload.get("location") or item["location"]).strip()
+        description = (payload.get("description") or item["description"]).strip()
+        private_notes = (payload.get("private_notes") if "private_notes" in payload else item["private_notes"] or "").strip()
+        contact_info = (payload.get("contact_info") if "contact_info" in payload else item["contact_info"] or "").strip()
+
+        errors = {}
+        if len(title) < 3 or len(title) > 100:
+            errors["title"] = "Item name must be between 3 and 100 characters."
+        if category not in ALLOWED_CATEGORIES:
+            errors["category"] = "Please select a valid category."
+        try:
+            if date.fromisoformat(item_date) > date.today():
+                errors["item_date"] = "Date cannot be in the future."
+        except ValueError:
+            errors["item_date"] = "Please enter a valid date (YYYY-MM-DD)."
+        if location_zone not in set(CAMPUS_LOCATION_OPTIONS):
+            errors["location_zone"] = "Please select a valid campus location."
+        if len(location) < 3 or len(location) > 120:
+            errors["location"] = "Approximate location must be between 3 and 120 characters."
+        if len(description) < 10 or len(description) > 600:
+            errors["description"] = "Public description must be between 10 and 600 characters."
+        if errors:
+            return jsonify({"error": "Validation failed.", "fields": errors}), 400
+
+        existing_paths = parse_image_paths(item["image_paths"])
+        try:
+            to_remove = set(json.loads(remove_raw))
+        except (ValueError, TypeError):
+            to_remove = set()
+
+        kept_paths = [p for p in existing_paths if p not in to_remove and format_image_url(p) not in to_remove]
+        removed_paths = [p for p in existing_paths if p not in kept_paths]
+
+        valid_new_files = [f for f in uploaded_files if f and f.filename]
+        if len(kept_paths) + len(valid_new_files) > MAX_IMAGES_PER_REPORT:
+            return (
+                jsonify(
+                    {
+                        "error": f"Total images cannot exceed {MAX_IMAGES_PER_REPORT} per report."
+                    }
+                ),
+                400,
+            )
+
+        new_filenames, img_err = save_uploaded_images(valid_new_files, conn)
+        if img_err:
+            return jsonify({"error": img_err}), 400
+
+        final_paths = kept_paths + new_filenames
+        conn.execute(
+            """
+            UPDATE items
+            SET title = ?, category = ?, item_date = ?, location_zone = ?,
+                location = ?, description = ?, private_notes = ?, contact_info = ?,
+                image_paths = ?
+            WHERE id = ? AND reporter_user_id = ?
+            """,
+            (
+                title,
+                category,
+                item_date,
+                location_zone,
+                location,
+                description,
+                private_notes,
+                contact_info,
+                json.dumps(final_paths),
+                item_id,
+                uid,
+            ),
+        )
+        cleanup_unused_images(conn, removed_paths)
+        conn.commit()
+
+        updated_row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        return jsonify({"message": "Report updated successfully.", "item": serialize_public_item(updated_row)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/items/<int:item_id>", methods=["DELETE"])
+@user_required
+def delete_user_item(item_id):
+    """
+    Allow an authenticated student to delete ONLY their own report.
+    - Blocks deletion of Returned reports to preserve recovery analytics.
+    - Soft-archives if related claims or messages exist; hard-deletes otherwise.
+    """
+    uid = session.get("user_id")
+    conn = get_db_connection()
+    try:
+        item = conn.execute(
+            "SELECT * FROM items WHERE id = ? AND is_archived = 0", (item_id,)
+        ).fetchone()
+        if not item:
+            return jsonify({"error": "Report not found."}), 404
+        if item["reporter_user_id"] != uid:
+            return jsonify({"error": "You are not authorized to delete another student's report."}), 403
+        if item["status"] == "Returned":
+            return (
+                jsonify(
+                    {
+                        "error": "Returned reports are preserved for recovery analytics and cannot be deleted. Request staff assistance if needed."
+                    }
+                ),
+                400,
+            )
+
+        claim_cnt = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM claims WHERE item_id = ?", (item_id,)
+        ).fetchone()["cnt"]
+        msg_cnt = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM messages WHERE item_id = ?", (item_id,)
+        ).fetchone()["cnt"]
+
+        if claim_cnt > 0 or msg_cnt > 0 or item["status"] == "Claim Submitted":
+            conn.execute(
+                "UPDATE items SET is_archived = 1, status = 'Closed' WHERE id = ? AND reporter_user_id = ?",
+                (item_id, uid),
+            )
+            conn.commit()
+            return jsonify(
+                {
+                    "archived": True,
+                    "message": "Report archived and removed from active listings (related claims/messages retained for audit).",
+                }
+            )
+
+        paths = parse_image_paths(item["image_paths"])
+        conn.execute("DELETE FROM items WHERE id = ? AND reporter_user_id = ?", (item_id, uid))
+        cleanup_unused_images(conn, paths)
+        conn.commit()
+        return jsonify({"archived": False, "message": "Report deleted permanently."})
+    finally:
+        conn.close()
+
+
+@app.route("/api/items/<int:item_id>/outcome", methods=["PATCH"])
+@user_required
+def mark_user_item_outcome(item_id):
+    """Allow the report owner to mark their active report as Recovered (Returned) or Closed."""
+    uid = session.get("user_id")
+    payload = request.get_json(silent=True) or {}
+    outcome = (payload.get("outcome") or "").strip()
+    if outcome not in ("Returned", "Closed"):
+        return jsonify({"error": "Outcome must be Returned or Closed."}), 400
+
+    conn = get_db_connection()
+    try:
+        item = conn.execute(
+            "SELECT * FROM items WHERE id = ? AND is_archived = 0", (item_id,)
+        ).fetchone()
+        if not item:
+            return jsonify({"error": "Report not found."}), 404
+        if item["reporter_user_id"] != uid:
+            return jsonify({"error": "You are not authorized to update another student's report."}), 403
+        if item["status"] == "Returned":
+            return jsonify({"error": "This report is already marked as Returned."}), 400
+
+        if outcome == "Returned":
+            conn.execute(
+                "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ? AND reporter_user_id = ?",
+                (datetime.now().isoformat(), item_id, uid),
+            )
+        else:
+            conn.execute(
+                "UPDATE items SET status = 'Closed' WHERE id = ? AND reporter_user_id = ?",
+                (item_id, uid),
+            )
+        conn.commit()
+        return jsonify({"message": f"Report marked as {outcome}.", "status": outcome})
+    finally:
+        conn.close()
+
+
+@app.route("/api/items/<int:item_id>/staff-assistance", methods=["POST"])
+@user_required
+def request_staff_assistance(item_id):
+    """Notify administrators when a student requests help with a locked/disputed/returned report."""
+    uid = session.get("user_id")
+    payload = request.get_json(silent=True) or {}
+    note = (payload.get("note") or "Student requested staff assistance with this report.").strip()[:300]
+
+    conn = get_db_connection()
+    try:
+        item = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        if not item:
+            return jsonify({"error": "Report not found."}), 404
+        if item["reporter_user_id"] != uid:
+            return jsonify({"error": "You can only request assistance for your own report."}), 403
+
+        conn.execute(
+            """
+            INSERT INTO notifications (user_id, for_admin, item_id, title, message, is_read, created_at)
+            VALUES (NULL, 1, ?, ?, ?, 0, ?)
+            """,
+            (
+                item_id,
+                f"Staff Assistance Requested: {item['reference_code']}",
+                f"Report owner requested staff help for {item['reference_code']} ({item['title']}): {note}",
+                datetime.now().isoformat(),
+            ),
+        )
+        conn.commit()
+        return jsonify({"message": "Staff assistance request sent to the administrator."}), 201
     finally:
         conn.close()
 

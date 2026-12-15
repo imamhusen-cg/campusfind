@@ -36,6 +36,11 @@
         activeInboxTab: "messages",
         selectedFiles: [], // Array of File objects for Report form
         replaceIndex: null,
+        myReportItems: [],
+        editingItem: null,
+        editRemovedPhotos: [],
+        editNewFiles: [],
+        deletingItemId: null,
         categoryChart: null,
         statusChart: null,
         monthlyTrendChart: null,
@@ -370,26 +375,329 @@
     }
 
     // -----------------------------------------------------------------------
-    // My Reports View
+    // My Reports Management (View, Edit, Delete, Mark Recovered / Closed)
     // -----------------------------------------------------------------------
     async function loadMyReportsView() {
         const grid = $("#myReportsGrid");
         const empty = $("#myReportsEmpty");
+        const notice = $("#myReportsNotice");
+        const authBtn = $("#myReportsAuthBtn");
         grid.innerHTML = "";
 
         try {
             const data = await apiRequest("/api/my-reports");
             const items = data.items || [];
+            state.myReportItems = items;
+
+            if (!data.authenticated) {
+                authBtn.classList.remove("hidden");
+                notice.classList.remove("hidden");
+                notice.innerHTML = `<strong>Sign in required for editing:</strong> Sign in or enable Demo Mode to edit, delete, or mark your reports as Recovered / Closed.`;
+            } else {
+                authBtn.classList.add("hidden");
+                notice.classList.add("hidden");
+            }
+
             if (!items.length) {
                 empty.classList.remove("hidden");
                 return;
             }
             empty.classList.add("hidden");
-            grid.innerHTML = items.map(renderItemCard).join("");
-            attachCardListeners(grid);
+            grid.innerHTML = items.map((it) => renderMyReportCard(it, data.authenticated)).join("");
+            attachMyReportListeners(grid);
         } catch (err) {
             showToast("Unable to load your reports right now.", "error");
         }
+    }
+
+    function renderMyReportCard(item, isAuthenticated) {
+        const typeLabel = item.report_type === "found" ? "Found" : "Lost";
+        const typeBadge = item.report_type === "found" ? "bg-teal-100 text-teal-800" : "bg-red-100 text-red-800";
+        const statusBadge = getStatusBadgeClasses(item.status);
+        const hasPhoto = Array.isArray(item.image_urls) && item.image_urls.length > 0;
+        const photoHtml = hasPhoto
+            ? `<img src="${escapeHtml(item.image_urls[0])}" alt="${escapeHtml(item.title)}" class="w-full h-full object-cover">`
+            : placeholderSvg("No photo attached");
+
+        const isLocked = ["Returned", "Closed", "Claim Submitted"].includes(item.status);
+        let actionsHtml = `
+            <button type="button" class="mr-view-btn px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-indigo-900 text-xs font-semibold" data-id="${item.id}">
+                View Details
+            </button>
+        `;
+
+        if (isAuthenticated && !isLocked) {
+            actionsHtml += `
+                <button type="button" class="mr-edit-btn px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-xs font-semibold" data-id="${item.id}">
+                    Edit
+                </button>
+                <button type="button" class="mr-delete-btn px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold" data-id="${item.id}">
+                    Delete
+                </button>
+                <button type="button" class="mr-outcome-btn px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold" data-id="${item.id}" data-outcome="Returned">
+                    Mark Recovered
+                </button>
+                <button type="button" class="mr-outcome-btn px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold" data-id="${item.id}" data-outcome="Closed">
+                    Close
+                </button>
+            `;
+        } else if (isAuthenticated && isLocked) {
+            actionsHtml += `
+                <button type="button" class="mr-assist-btn px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold" data-id="${item.id}">
+                    Request Staff Assistance
+                </button>
+            `;
+        }
+
+        return `
+            <article class="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm flex flex-col">
+                <div class="h-40 bg-slate-100 border-b border-slate-200 overflow-hidden">${photoHtml}</div>
+                <div class="p-4 flex flex-col gap-2 flex-1">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <div class="flex items-center gap-1.5">
+                            <span class="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full ${typeBadge}">${typeLabel}</span>
+                            <span class="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full ${statusBadge}">${escapeHtml(item.status)}</span>
+                        </div>
+                        <span class="text-xs font-mono text-slate-500">${escapeHtml(item.reference_code)}</span>
+                    </div>
+                    <h3 class="text-base font-bold text-indigo-950">${escapeHtml(item.title)}</h3>
+                    <div class="text-xs text-slate-600 space-y-0.5">
+                        <div><strong>Category:</strong> ${escapeHtml(item.category)}</div>
+                        <div><strong>Date:</strong> ${escapeHtml(item.item_date)} &bull; <strong>Zone:</strong> ${escapeHtml(item.location_zone)}</div>
+                    </div>
+                    <div class="mt-auto pt-3 border-t border-slate-100 flex flex-wrap gap-1.5">
+                        ${actionsHtml}
+                    </div>
+                </div>
+            </article>
+        `;
+    }
+
+    function attachMyReportListeners(container) {
+        container.querySelectorAll(".mr-view-btn").forEach((btn) => {
+            btn.addEventListener("click", () => openItemModal(Number(btn.dataset.id)));
+        });
+
+        container.querySelectorAll(".mr-edit-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const item = state.myReportItems.find((i) => i.id === Number(btn.dataset.id));
+                if (item) openEditReportModal(item);
+            });
+        });
+
+        container.querySelectorAll(".mr-delete-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const item = state.myReportItems.find((i) => i.id === Number(btn.dataset.id));
+                if (item) openDeleteConfirmModal(item);
+            });
+        });
+
+        container.querySelectorAll(".mr-outcome-btn").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+                try {
+                    const res = await apiRequest(`/api/items/${btn.dataset.id}/outcome`, {
+                        method: "PATCH",
+                        body: JSON.stringify({ outcome: btn.dataset.outcome }),
+                    });
+                    showToast(res.message, "success");
+                    await loadMyReportsView();
+                } catch (err) {
+                    showToast(err.message, "error");
+                }
+            });
+        });
+
+        container.querySelectorAll(".mr-assist-btn").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+                try {
+                    const res = await apiRequest(`/api/items/${btn.dataset.id}/staff-assistance`, {
+                        method: "POST",
+                        body: JSON.stringify({ note: "Owner requested review/update on locked report." }),
+                    });
+                    showToast(res.message, "success");
+                } catch (err) {
+                    showToast(err.message, "error");
+                }
+            });
+        });
+    }
+
+    function openEditReportModal(item) {
+        state.editingItem = item;
+        state.editRemovedPhotos = [];
+        state.editNewFiles = [];
+
+        $("#editFormError").classList.add("hidden");
+        $("#editModalRef").textContent = item.reference_code;
+        $("#editTitle").value = item.title;
+        $("#editCategory").value = item.category;
+        $("#editDate").value = item.item_date;
+        $("#editDate").max = new Date().toISOString().split("T")[0];
+        $("#editZone").value = item.location_zone;
+        $("#editLocation").value = item.location;
+        $("#editDescription").value = item.description;
+
+        renderEditPhotos();
+        $("#editReportModal").classList.remove("hidden");
+    }
+
+    function renderEditPhotos() {
+        const existingWrap = $("#editExistingPhotos");
+        const newWrap = $("#editNewPhotosPreview");
+        const currentUrls = (state.editingItem?.image_urls || []).filter(
+            (u) => !state.editRemovedPhotos.includes(u)
+        );
+
+        existingWrap.innerHTML = currentUrls
+            .map(
+                (url) => `
+                <div class="relative border border-slate-200 rounded-lg overflow-hidden bg-white">
+                    <img src="${escapeHtml(url)}" alt="Existing photo" class="w-full h-20 object-cover">
+                    <button type="button" class="edit-remove-existing w-full py-1 text-[11px] font-semibold bg-red-50 hover:bg-red-100 text-red-700" data-url="${escapeHtml(url)}">Remove</button>
+                </div>
+            `
+            )
+            .join("");
+
+        existingWrap.querySelectorAll(".edit-remove-existing").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                state.editRemovedPhotos.push(btn.dataset.url);
+                renderEditPhotos();
+            });
+        });
+
+        newWrap.innerHTML = state.editNewFiles
+            .map(
+                (f, idx) => `
+                <div class="relative border border-indigo-200 rounded-lg overflow-hidden bg-white">
+                    <img src="${URL.createObjectURL(f)}" alt="New photo" class="w-full h-20 object-cover">
+                    <button type="button" class="edit-remove-new w-full py-1 text-[11px] font-semibold bg-red-50 hover:bg-red-100 text-red-700" data-idx="${idx}">Remove</button>
+                </div>
+            `
+            )
+            .join("");
+
+        newWrap.querySelectorAll(".edit-remove-new").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                state.editNewFiles.splice(Number(btn.dataset.idx), 1);
+                renderEditPhotos();
+            });
+        });
+    }
+
+    function openDeleteConfirmModal(item) {
+        state.deletingItemId = item.id;
+        $("#deleteModalDesc").textContent = `This will remove "${item.title}" (${item.reference_code}) from active listings. If it has related claims or messages, it will be archived safely to retain audit records.`;
+        $("#deleteConfirmModal").classList.remove("hidden");
+    }
+
+    function setupMyReports() {
+        $("#myReportsAuthBtn").addEventListener("click", openInboxAuthModal);
+        $("#closeEditModalBtn").addEventListener("click", () => $("#editReportModal").classList.add("hidden"));
+        $("#cancelEditBtn").addEventListener("click", () => $("#editReportModal").classList.add("hidden"));
+
+        $("#editNewImagesInput").addEventListener("change", (e) => {
+            const files = Array.from(e.target.files || []);
+            const errBox = $("#editFormError");
+            errBox.classList.add("hidden");
+
+            const currentCount = (state.editingItem?.image_urls || []).filter(
+                (u) => !state.editRemovedPhotos.includes(u)
+            ).length;
+
+            for (const f of files) {
+                if (currentCount + state.editNewFiles.length >= MAX_IMAGES) {
+                    errBox.textContent = `Maximum of ${MAX_IMAGES} images per report.`;
+                    errBox.classList.remove("hidden");
+                    break;
+                }
+                const err = validateImageFile(f);
+                if (err) {
+                    errBox.textContent = err;
+                    errBox.classList.remove("hidden");
+                } else {
+                    state.editNewFiles.push(f);
+                }
+            }
+            e.target.value = "";
+            renderEditPhotos();
+        });
+
+        $("#editReportForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            if (!state.editingItem) return;
+
+            const errBox = $("#editFormError");
+            const saveBtn = $("#saveEditBtn");
+            errBox.classList.add("hidden");
+
+            const title = $("#editTitle").value.trim();
+            const category = $("#editCategory").value;
+            const itemDate = $("#editDate").value;
+            const zone = $("#editZone").value;
+            const loc = $("#editLocation").value.trim();
+            const desc = $("#editDescription").value.trim();
+
+            if (title.length < 3 || loc.length < 3 || desc.length < 10 || !itemDate) {
+                errBox.textContent = "Please complete all required fields (title 3+, location 3+, description 10+ chars).";
+                errBox.classList.remove("hidden");
+                return;
+            }
+
+            const fd = new FormData();
+            fd.append("title", title);
+            fd.append("category", category);
+            fd.append("item_date", itemDate);
+            fd.append("location_zone", zone);
+            fd.append("location", loc);
+            fd.append("description", desc);
+            fd.append("remove_images", JSON.stringify(state.editRemovedPhotos));
+            state.editNewFiles.forEach((f) => fd.append("images", f));
+
+            saveBtn.disabled = true;
+            saveBtn.textContent = "Saving...";
+            try {
+                await apiRequest(`/api/items/${state.editingItem.id}`, {
+                    method: "PATCH",
+                    body: fd,
+                });
+                $("#editReportModal").classList.add("hidden");
+                showToast("Report updated successfully.", "success");
+                await loadMyReportsView();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.classList.remove("hidden");
+            } finally {
+                saveBtn.disabled = false;
+                saveBtn.textContent = "Save Changes";
+            }
+        });
+
+        $("#cancelDeleteBtn").addEventListener("click", () => {
+            state.deletingItemId = null;
+            $("#deleteConfirmModal").classList.add("hidden");
+        });
+
+        $("#confirmDeleteBtn").addEventListener("click", async () => {
+            if (!state.deletingItemId) return;
+            const btn = $("#confirmDeleteBtn");
+            btn.disabled = true;
+            btn.textContent = "Deleting...";
+            try {
+                const res = await apiRequest(`/api/items/${state.deletingItemId}`, {
+                    method: "DELETE",
+                });
+                $("#deleteConfirmModal").classList.add("hidden");
+                state.deletingItemId = null;
+                showToast(res.message, "success");
+                await loadMyReportsView();
+            } catch (err) {
+                showToast(err.message, "error");
+            } finally {
+                btn.disabled = false;
+                btn.textContent = "Confirm Delete";
+            }
+        });
     }
 
     // -----------------------------------------------------------------------
@@ -1781,8 +2089,9 @@
                     body: JSON.stringify({ username, password }),
                 });
                 closeInboxAuthModal();
-                showToast("Signed in to Inbox.", "success");
+                showToast("Signed in.", "success");
                 await loadInboxView();
+                if (state.currentView === "my-reports") await loadMyReportsView();
             } catch (err) {
                 errBox.textContent = err.message;
                 errBox.classList.remove("hidden");
@@ -1826,8 +2135,9 @@
             await apiRequest("/api/auth/logout", { method: "POST" });
             state.inboxThreads = [];
             state.activeThreadKey = null;
-            showToast("Signed out of Inbox.");
+            showToast("Signed out.");
             await loadInboxView();
+            if (state.currentView === "my-reports") await loadMyReportsView();
         });
 
         $("#markInboxReadBtn").addEventListener("click", async () => {
@@ -2235,6 +2545,7 @@
     function init() {
         setupNavigation();
         setupBrowseFilters();
+        setupMyReports();
         setupPhotoUpload();
         setupReportForm();
         setupModalAndClaims();

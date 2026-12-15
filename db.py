@@ -191,6 +191,7 @@ def init_db():
                 CHECK(status IN ('Pending', 'Approved', 'Claim Submitted', 'Returned', 'Closed')),
             reporter_user_id INTEGER DEFAULT NULL REFERENCES users (id) ON DELETE SET NULL,
             is_sample INTEGER NOT NULL DEFAULT 0,
+            is_archived INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             returned_at TEXT DEFAULT NULL
         );
