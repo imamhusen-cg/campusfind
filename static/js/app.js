@@ -3,9 +3,9 @@
  *
  * Features:
  * - Multi-photo upload with drag-and-drop, client-side validation, previews, replace & remove
- * - Item listings with photos/placeholders, search, category/type/zone/status filters
+ * - Item listings with photos/placeholders, search, category/type/location/status filters
+ * - My Reports view for tracking submitted reports
  * - Smart Match Finder display on Lost item submission & details modal
- * - Interactive Leaflet.js + OpenStreetMap Campus Map with predefined campus zones
  * - Recovery Analytics dashboard with Chart.js
  * - Privacy-first Claim workflow & Admin Demo dashboard
  */
@@ -36,9 +36,6 @@
         activeInboxTab: "messages",
         selectedFiles: [], // Array of File objects for Report form
         replaceIndex: null,
-        leafletMap: null,
-        mapMarkers: [],
-        activeMapZone: "",
         lostFoundChart: null,
         categoryChart: null,
     };
@@ -116,7 +113,7 @@
     // Navigation & View Switching
     // -----------------------------------------------------------------------
     function navigateTo(viewName, options = {}) {
-        const validViews = ["home", "browse", "map", "report", "analytics", "community", "inbox", "admin"];
+        const validViews = ["home", "browse", "my-reports", "report", "analytics", "community", "inbox", "admin"];
         const target = validViews.includes(viewName) ? viewName : "home";
         state.currentView = target;
 
@@ -148,8 +145,8 @@
             loadHomeData();
         } else if (target === "browse") {
             loadBrowseItems();
-        } else if (target === "map") {
-            loadCampusMapView();
+        } else if (target === "my-reports") {
+            loadMyReportsView();
         } else if (target === "report") {
             prepareReportForm(options.reportType);
         } else if (target === "analytics") {
@@ -368,117 +365,26 @@
     }
 
     // -----------------------------------------------------------------------
-    // Campus Map (Leaflet.js + OpenStreetMap)
+    // My Reports View
     // -----------------------------------------------------------------------
-    async function loadCampusMapView() {
-        if (typeof L === "undefined") {
-            $("#campusMap").innerHTML = `<p class="p-6 text-sm text-slate-600">Map library failed to load (internet connection required for OpenStreetMap).</p>`;
-            return;
-        }
-
-        if (!state.leafletMap) {
-            state.leafletMap = L.map("campusMap").setView([12.9714, 77.5944], 17);
-            L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-                attribution: "&copy; OpenStreetMap contributors",
-                maxZoom: 19,
-            }).addTo(state.leafletMap);
-        } else {
-            setTimeout(() => state.leafletMap.invalidateSize(), 150);
-        }
+    async function loadMyReportsView() {
+        const grid = $("#myReportsGrid");
+        const empty = $("#myReportsEmpty");
+        grid.innerHTML = "";
 
         try {
-            const data = await apiRequest("/api/locations");
-            const locations = data.locations || [];
-
-            // Clear old markers
-            state.mapMarkers.forEach((m) => m.remove());
-            state.mapMarkers = [];
-
-            const btnContainer = $("#mapZoneButtons");
-            btnContainer.innerHTML = "";
-
-            locations.forEach((loc) => {
-                const marker = L.marker([loc.lat, loc.lng]).addTo(state.leafletMap);
-                marker.bindPopup(`
-                    <div class="text-xs">
-                        <strong>${escapeHtml(loc.label)}</strong><br>
-                        Lost: ${loc.lost_count} &bull; Found: ${loc.found_count}<br>
-                        <span class="text-indigo-700 font-semibold">Filtered below</span>
-                    </div>
-                `);
-                marker.on("click", () => filterMapByZone(loc.zone));
-                state.mapMarkers.push(marker);
-
-                const isSelected = state.activeMapZone === loc.zone;
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = `w-full text-left px-3 py-2 rounded-lg border text-xs transition flex items-center justify-between ${
-                    isSelected
-                        ? "border-indigo-900 bg-indigo-50 text-indigo-950 font-semibold"
-                        : "border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800"
-                }`;
-                btn.innerHTML = `
-                    <span>${escapeHtml(loc.zone)}</span>
-                    <span class="text-[11px] text-slate-500">L:${loc.lost_count} / F:${loc.found_count}</span>
-                `;
-                btn.addEventListener("click", () => {
-                    state.leafletMap.setView([loc.lat, loc.lng], 18);
-                    marker.openPopup();
-                    filterMapByZone(loc.zone);
-                });
-                btnContainer.appendChild(btn);
-            });
-
-            await filterMapByZone(state.activeMapZone);
-        } catch (err) {
-            showToast("Unable to load campus map locations.", "error");
-        }
-    }
-
-    async function filterMapByZone(zoneName) {
-        state.activeMapZone = zoneName || "";
-        const heading = $("#mapFilteredHeading");
-        heading.textContent = state.activeMapZone
-            ? `Items Near ${state.activeMapZone}`
-            : "Items Across All Campus Zones";
-
-        // Highlight active zone button
-        $$("#mapZoneButtons button").forEach((b) => {
-            const matches = state.activeMapZone && b.textContent.includes(state.activeMapZone);
-            b.classList.toggle("border-indigo-900", matches);
-            b.classList.toggle("bg-indigo-50", matches);
-            b.classList.toggle("font-semibold", matches);
-        });
-
-        const params = new URLSearchParams();
-        if (state.activeMapZone) params.set("zone", state.activeMapZone);
-
-        const grid = $("#mapItemsGrid");
-        const empty = $("#mapEmptyState");
-        try {
-            const data = await apiRequest(`/api/items?${params.toString()}`);
+            const data = await apiRequest("/api/my-reports");
             const items = data.items || [];
             if (!items.length) {
-                grid.innerHTML = "";
                 empty.classList.remove("hidden");
-                empty.innerHTML = `<p class="text-sm">No items reported in <strong>${escapeHtml(state.activeMapZone)}</strong> yet.</p>`;
-            } else {
-                empty.classList.add("hidden");
-                grid.innerHTML = items.map(renderItemCard).join("");
-                attachCardListeners(grid);
+                return;
             }
+            empty.classList.add("hidden");
+            grid.innerHTML = items.map(renderItemCard).join("");
+            attachCardListeners(grid);
         } catch (err) {
-            showToast(err.message, "error");
+            showToast("Unable to load your reports right now.", "error");
         }
-    }
-
-    function setupMapControls() {
-        $("#mapClearZoneBtn").addEventListener("click", () => {
-            if (state.leafletMap) {
-                state.leafletMap.setView([12.9714, 77.5944], 17);
-            }
-            filterMapByZone("");
-        });
     }
 
     // -----------------------------------------------------------------------
@@ -2208,7 +2114,6 @@
     function init() {
         setupNavigation();
         setupBrowseFilters();
-        setupMapControls();
         setupPhotoUpload();
         setupReportForm();
         setupModalAndClaims();

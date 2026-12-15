@@ -4,8 +4,8 @@ app.py - Flask backend for CampusFind (College Lost-and-Found Portal).
 Features:
 - Secure multi-image upload (JPG, JPEG, PNG, WebP; max 5 MB each, max 3 per report)
 - Rule-based Smart Match Finder comparing Lost reports against Found reports
-- Predefined Campus Map locations & counts (/api/locations)
 - Recovery Analytics endpoint (/api/analytics)
+- My Reports endpoint (/api/my-reports)
 - Privacy-first Contact Owner & Finder Communication System:
   - Student session authentication (with clearly labelled classroom demo accounts)
   - Scenario A: Finder contacts Lost-item owner privately + in-app notification + replies
@@ -33,7 +33,7 @@ from flask import (
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from db import (
-    CAMPUS_LOCATIONS,
+    CAMPUS_LOCATION_OPTIONS,
     UPLOAD_FOLDER,
     generate_random_alias,
     get_db_connection,
@@ -498,39 +498,38 @@ def get_stats():
         conn.close()
 
 
-@app.route("/api/locations", methods=["GET"])
-def get_campus_locations():
-    """Return predefined campus locations and active Lost/Found counts per zone."""
+@app.route("/api/my-reports", methods=["GET"])
+def get_my_reports():
+    """Return reports submitted by the signed-in student or in the current session."""
+    uid = session.get("user_id")
+    session_refs = session.get("my_report_refs") or []
+
+    if not uid and not session_refs:
+        return jsonify({"items": [], "authenticated": False})
+
+    clauses = []
+    params = []
+    if uid:
+        clauses.append("reporter_user_id = ?")
+        params.append(uid)
+    if session_refs:
+        placeholders = ",".join("?" for _ in session_refs)
+        clauses.append(f"reference_code IN ({placeholders})")
+        params.extend(session_refs)
+
+    where_sql = " OR ".join(clauses)
     conn = get_db_connection()
     try:
         rows = conn.execute(
-            """
-            SELECT location_zone, report_type, COUNT(*) AS cnt
-            FROM items
-            WHERE status NOT IN ('Closed')
-            GROUP BY location_zone, report_type
-            """
+            f"SELECT * FROM items WHERE {where_sql} ORDER BY id DESC",
+            params,
         ).fetchall()
-
-        counts = {zone: {"lost": 0, "found": 0} for zone in CAMPUS_LOCATIONS}
-        for r in rows:
-            zone = r["location_zone"]
-            if zone in counts and r["report_type"] in ("lost", "found"):
-                counts[zone][r["report_type"]] = r["cnt"]
-
-        result = []
-        for zone_key, coords in CAMPUS_LOCATIONS.items():
-            result.append(
-                {
-                    "zone": zone_key,
-                    "label": coords["label"],
-                    "lat": coords["lat"],
-                    "lng": coords["lng"],
-                    "lost_count": counts[zone_key]["lost"],
-                    "found_count": counts[zone_key]["found"],
-                }
-            )
-        return jsonify({"locations": result})
+        return jsonify(
+            {
+                "items": [serialize_public_item(r) for r in rows],
+                "authenticated": bool(uid),
+            }
+        )
     finally:
         conn.close()
 
@@ -629,7 +628,7 @@ def list_items():
         clauses.append("status = ?")
         params.append(status)
 
-    if zone and (zone in CAMPUS_LOCATIONS or zone == "Other Campus Area"):
+    if zone and zone in CAMPUS_LOCATION_OPTIONS:
         clauses.append("location_zone = ?")
         params.append(zone)
 
@@ -722,11 +721,11 @@ def create_item():
         except ValueError:
             errors["item_date"] = "Please enter a valid date (YYYY-MM-DD)."
 
-    valid_zones = set(CAMPUS_LOCATIONS.keys()) | {"Other Campus Area"}
+    valid_zones = set(CAMPUS_LOCATION_OPTIONS)
     if not location_zone:
         location_zone = "Main Academic Block"
     elif location_zone not in valid_zones:
-        errors["location_zone"] = "Please select a valid campus location zone."
+        errors["location_zone"] = "Please select a valid campus location."
 
     if len(location) < 3 or len(location) > 120:
         errors["location"] = "Approximate location must be between 3 and 120 characters."
@@ -800,6 +799,10 @@ def create_item():
             ),
         )
         conn.commit()
+        my_refs = list(session.get("my_report_refs") or [])
+        my_refs.append(reference_code)
+        session["my_report_refs"] = my_refs
+
         new_row = conn.execute(
             "SELECT * FROM items WHERE id = ?", (cursor.lastrowid,)
         ).fetchone()

@@ -27,15 +27,17 @@ else:
     DATABASE_PATH = os.path.join(BASE_DIR, "campusfind.db")
     UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
 
-# Predefined approximate campus coordinates (no live student GPS is ever collected)
-CAMPUS_LOCATIONS = {
-    "Main Library": {"lat": 12.9718, "lng": 77.5948, "label": "Main Library"},
-    "Central Canteen": {"lat": 12.9724, "lng": 77.5936, "label": "Central Canteen / Cafeteria"},
-    "Main Academic Block": {"lat": 12.9712, "lng": 77.5939, "label": "Main Academic Block"},
-    "Classroom Block": {"lat": 12.9707, "lng": 77.5952, "label": "Classroom Block (B-Wing)"},
-    "Computer Laboratory": {"lat": 12.9721, "lng": 77.5958, "label": "Computer Laboratory"},
-    "Engineering Workshop": {"lat": 12.9705, "lng": 77.5929, "label": "Engineering Workshop"},
-}
+# Editable list of predefined campus locations for Lost/Found reports and filters.
+# Update these names to match your college's actual buildings and zones.
+CAMPUS_LOCATION_OPTIONS = [
+    "Main Library",
+    "Central Canteen",
+    "Main Academic Block",
+    "Classroom Block",
+    "Computer Laboratory",
+    "Engineering Workshop",
+    "Other Campus Area",
+]
 
 
 ALIAS_ADJECTIVES = [

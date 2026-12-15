@@ -6,9 +6,6 @@
     <title>CampusFind — College Lost-and-Found Portal</title>
     <!-- Tailwind CSS via CDN for quick prototype (requires internet connection; use compiled build for production) -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Leaflet.js & OpenStreetMap for Campus Map -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
     <!-- Chart.js for Recovery Analytics -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
@@ -38,7 +35,7 @@
             <nav id="mainNav" class="hidden md:flex md:items-center md:gap-1 absolute md:static top-[68px] left-0 right-0 bg-white md:bg-transparent border-b md:border-0 border-slate-200 p-4 md:p-0 flex-col md:flex-row shadow-md md:shadow-none" aria-label="Primary navigation">
                 <a href="#home" class="nav-link px-3 py-2 rounded-md text-sm font-semibold text-indigo-900 bg-indigo-50" data-nav="home">Home</a>
                 <a href="#browse" class="nav-link px-3 py-2 rounded-md text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900" data-nav="browse">Browse Items</a>
-                <a href="#map" class="nav-link px-3 py-2 rounded-md text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900" data-nav="map">Campus Map</a>
+                <a href="#my-reports" class="nav-link px-3 py-2 rounded-md text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900" data-nav="my-reports">My Reports</a>
                 <a href="#report" class="nav-link px-3 py-2 rounded-md text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900" data-nav="report">Report an Item</a>
                 <a href="#analytics" class="nav-link px-3 py-2 rounded-md text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900" data-nav="analytics">Analytics</a>
                 <a href="#community" class="nav-link px-3 py-2 rounded-md text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900" data-nav="community">Community</a>
@@ -79,8 +76,8 @@
                             <button type="button" data-nav-btn="browse" class="px-5 py-2.5 rounded-lg bg-white border border-slate-300 hover:border-indigo-900 hover:bg-slate-50 text-indigo-900 font-semibold text-sm transition">
                                 Browse Listings
                             </button>
-                            <button type="button" data-nav-btn="map" class="px-5 py-2.5 rounded-lg bg-white border border-slate-300 hover:border-teal-600 hover:bg-teal-50 text-teal-800 font-semibold text-sm transition">
-                                View Campus Map
+                            <button type="button" data-nav-btn="my-reports" class="px-5 py-2.5 rounded-lg bg-white border border-slate-300 hover:border-teal-600 hover:bg-teal-50 text-teal-800 font-semibold text-sm transition">
+                                My Reports
                             </button>
                         </div>
                     </div>
@@ -175,7 +172,7 @@
                                 During campus pilot testing, we plan to measure:
                             </p>
                             <ul class="space-y-1.5 text-sm text-slate-600 list-disc pl-5">
-                                <li><strong>Time taken to find a relevant item</strong> using search, filters, and the campus map.</li>
+                                <li><strong>Time taken to find a relevant item</strong> using search and filters.</li>
                                 <li><strong>Report submission completion time</strong> including optional photo upload.</li>
                                 <li><strong>Smart Match accuracy &amp; search success rate</strong> on seeded test scenarios.</li>
                                 <li><strong>User feedback on usability</strong> and clarity of privacy-first claim instructions.</li>
@@ -304,43 +301,38 @@
         </section>
 
         <!-- =========================================================
-             VIEW 3: CAMPUS MAP (Leaflet.js + OpenStreetMap)
+             VIEW 3: MY REPORTS
              ========================================================= -->
-        <section id="view-map" class="view-section hidden">
+        <section id="view-my-reports" class="view-section hidden">
             <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-                <div class="flex flex-wrap items-start justify-between gap-4 mb-5">
+                <div class="flex flex-wrap items-start justify-between gap-4 mb-6">
                     <div>
-                        <h1 class="text-2xl sm:text-3xl font-bold text-indigo-950">Campus Location Map</h1>
+                        <h1 class="text-2xl sm:text-3xl font-bold text-indigo-950">My Reports</h1>
                         <p class="text-sm text-slate-600 mt-1">
-                            Explore approximate lost and found hotspots across predefined campus zones.
+                            Track the status of lost and found reports you submitted in this session or while signed in.
                         </p>
                     </div>
-                    <button type="button" id="mapClearZoneBtn" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-indigo-900">
-                        Show All Campus Zones
+                    <button type="button" data-nav-btn="report" class="px-4 py-2.5 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white text-sm font-semibold">
+                        + Report an Item
                     </button>
                 </div>
 
-                <div class="bg-teal-50 border border-teal-200 text-teal-900 rounded-xl px-4 py-3 text-sm mb-5">
-                    <strong>Location Privacy:</strong> Only predefined campus landmarks are shown. CampusFind never collects or exposes students' live GPS locations.
-                </div>
-
-                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-7">
-                    <div class="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-3 shadow-sm">
-                        <div id="campusMap" class="w-full h-[380px] rounded-lg z-10 bg-slate-100"></div>
+                <div id="myReportsEmpty" class="hidden bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center">
+                    <h2 class="text-base font-bold text-indigo-950 mb-1">No submitted reports yet</h2>
+                    <p class="text-sm text-slate-600 mb-4 max-w-md mx-auto">
+                        Reports you submit will appear here so you can quickly check their status, view Smart Matches, or open their details.
+                    </p>
+                    <div class="flex flex-wrap justify-center gap-3">
+                        <button type="button" data-nav-btn="report" class="px-4 py-2 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white text-sm font-semibold">
+                            Report Lost or Found Item
+                        </button>
+                        <button type="button" data-nav-btn="browse" class="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-indigo-900 text-sm font-semibold">
+                            Browse All Items
+                        </button>
                     </div>
-
-                    <div class="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
-                        <h2 class="text-base font-bold text-indigo-950 mb-3">Predefined Campus Zones</h2>
-                        <p class="text-xs text-slate-500 mb-3">Click a location to filter items below:</p>
-                        <div id="mapZoneButtons" class="space-y-2"></div>
-                    </div>
                 </div>
 
-                <div>
-                    <h2 id="mapFilteredHeading" class="text-xl font-bold text-indigo-950 mb-4">Items Across All Campus Zones</h2>
-                    <div id="mapItemsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
-                    <div id="mapEmptyState" class="hidden bg-white border border-dashed border-slate-300 rounded-xl p-8 text-center text-slate-600"></div>
-                </div>
+                <div id="myReportsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
             </div>
         </section>
 
@@ -1250,7 +1242,7 @@
             <div class="flex flex-wrap gap-4 text-sm text-slate-600">
                 <a href="#home" data-nav="home" class="hover:text-indigo-900 hover:underline">Home</a>
                 <a href="#browse" data-nav="browse" class="hover:text-indigo-900 hover:underline">Browse Items</a>
-                <a href="#map" data-nav="map" class="hover:text-indigo-900 hover:underline">Campus Map</a>
+                <a href="#my-reports" data-nav="my-reports" class="hover:text-indigo-900 hover:underline">My Reports</a>
                 <a href="#report" data-nav="report" class="hover:text-indigo-900 hover:underline">Report an Item</a>
                 <a href="#analytics" data-nav="analytics" class="hover:text-indigo-900 hover:underline">Analytics</a>
                 <a href="#community" data-nav="community" class="hover:text-indigo-900 hover:underline">Community</a>
