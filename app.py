@@ -16,6 +16,7 @@ Features:
 import json
 import os
 import re
+import time
 import uuid
 from datetime import date, datetime, timedelta
 from functools import wraps
@@ -31,7 +32,13 @@ from flask import (
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from db import CAMPUS_LOCATIONS, UPLOAD_FOLDER, get_db_connection, init_db
+from db import (
+    CAMPUS_LOCATIONS,
+    UPLOAD_FOLDER,
+    generate_random_alias,
+    get_db_connection,
+    init_db,
+)
 
 app = Flask(__name__)
 
@@ -62,6 +69,19 @@ ALLOWED_STATUSES = {
 }
 
 ALLOWED_CLAIM_STATUSES = {"Pending Review", "Verified", "Rejected"}
+
+ALLOWED_COMMUNITY_CATEGORIES = {
+    "Lost & Found",
+    "Campus Questions",
+    "General Discussion",
+    "Suggestions",
+}
+
+EMAIL_REGEX = re.compile(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+")
+PHONE_OR_LONG_ID_REGEX = re.compile(r"(?<!\d)(?:\+?\d[\d\s\-]{8,}\d|\d{10,})(?!\d)")
+
+# In-memory rate-limit tracker for prototype community actions
+RATE_LIMIT_TRACKER = {}
 
 COLOUR_WORDS = {
     "black", "blue", "red", "silver", "white", "grey", "gray", "green",
@@ -401,10 +421,16 @@ def student_register():
 
         cursor = conn.execute(
             """
-            INSERT INTO users (username, password_hash, display_name, is_demo, created_at)
-            VALUES (?, ?, ?, 0, ?)
+            INSERT INTO users (username, password_hash, display_name, community_alias, is_demo, created_at)
+            VALUES (?, ?, ?, ?, 0, ?)
             """,
-            (username, generate_password_hash(password), display_name, datetime.now().isoformat()),
+            (
+                username,
+                generate_password_hash(password),
+                display_name,
+                generate_random_alias(),
+                datetime.now().isoformat(),
+            ),
         )
         conn.commit()
         uid = cursor.lastrowid
@@ -1463,6 +1489,355 @@ def admin_review_claim(claim_id):
 
         conn.commit()
         return jsonify({"message": f"Claim updated to {new_claim_status}."})
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# CampusConnect: Anonymous Campus Community
+# ---------------------------------------------------------------------------
+def get_or_create_community_alias(conn):
+    """
+    Return a stable pseudonym for the current user.
+    If signed in, uses the user's stored community_alias; otherwise uses a session alias.
+    """
+    uid = session.get("user_id")
+    if uid:
+        row = conn.execute("SELECT community_alias FROM users WHERE id = ?", (uid,)).fetchone()
+        if row and row["community_alias"]:
+            return row["community_alias"]
+
+    if not session.get("community_alias"):
+        session["community_alias"] = generate_random_alias()
+    return session["community_alias"]
+
+
+def contains_private_pii(text):
+    """Check if text appears to contain an email address, phone number, or long ID number."""
+    if EMAIL_REGEX.search(text or ""):
+        return "For privacy, please do not post email addresses in public community discussions."
+    if PHONE_OR_LONG_ID_REGEX.search(text or ""):
+        return "For privacy, please do not post phone numbers or long ID numbers in public community discussions."
+    return None
+
+
+def check_rate_limit(action_name, cooldown_seconds):
+    """Simple per-client rate limiter to prevent spam."""
+    actor = f"u:{session.get('user_id')}" if session.get("user_id") else f"ip:{request.remote_addr}:{session.get('community_alias', '')}"
+    key = f"{actor}:{action_name}"
+    now_ts = time.time()
+    last_ts = RATE_LIMIT_TRACKER.get(key, 0)
+    if now_ts - last_ts < cooldown_seconds:
+        wait_sec = int(cooldown_seconds - (now_ts - last_ts)) + 1
+        return f"Please wait {wait_sec} seconds before posting again."
+    RATE_LIMIT_TRACKER[key] = now_ts
+    return None
+
+
+@app.route("/api/community/alias", methods=["GET"])
+def get_community_alias():
+    """Return the current user's stable anonymous pseudonym."""
+    conn = get_db_connection()
+    try:
+        alias = get_or_create_community_alias(conn)
+        return jsonify({"alias": alias})
+    finally:
+        conn.close()
+
+
+@app.route("/api/community/posts", methods=["GET"])
+def list_community_posts():
+    """List active anonymous community posts with threaded comments."""
+    q = (request.args.get("q") or "").strip()
+    category = (request.args.get("category") or "").strip()
+    sort_by = (request.args.get("sort") or "newest").strip().lower()
+
+    clauses = ["status = 'active'"]
+    params = []
+    if q:
+        like_term = f"%{q}%"
+        clauses.append("(title LIKE ? OR body LIKE ? OR author_alias LIKE ?)")
+        params.extend([like_term, like_term, like_term])
+    if category and category in ALLOWED_COMMUNITY_CATEGORIES:
+        clauses.append("category = ?")
+        params.append(category)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}"
+    order_sql = (
+        "ORDER BY helpful_count DESC, id DESC"
+        if sort_by == "helpful"
+        else "ORDER BY id DESC"
+    )
+
+    conn = get_db_connection()
+    try:
+        alias = get_or_create_community_alias(conn)
+        helpful_set = set(session.get("helpful_posts") or [])
+
+        post_rows = conn.execute(
+            f"""
+            SELECT id, author_alias, category, title, body, helpful_count, is_sample, created_at
+            FROM community_posts
+            {where_sql}
+            {order_sql}
+            """,
+            params,
+        ).fetchall()
+
+        post_ids = [r["id"] for r in post_rows]
+        comments_by_post = {pid: [] for pid in post_ids}
+
+        if post_ids:
+            placeholders = ",".join("?" for _ in post_ids)
+            comment_rows = conn.execute(
+                f"""
+                SELECT id, post_id, parent_comment_id, author_alias, body, created_at
+                FROM community_comments
+                WHERE post_id IN ({placeholders}) AND status = 'active'
+                ORDER BY id ASC
+                """,
+                post_ids,
+            ).fetchall()
+            for cr in comment_rows:
+                comments_by_post[cr["post_id"]].append(dict(cr))
+
+        posts = []
+        for r in post_rows:
+            d = dict(r)
+            d["is_sample"] = bool(d["is_sample"])
+            d["user_marked_helpful"] = d["id"] in helpful_set
+            d["comments"] = comments_by_post.get(d["id"], [])
+            posts.append(d)
+
+        return jsonify({"alias": alias, "posts": posts})
+    finally:
+        conn.close()
+
+
+@app.route("/api/community/posts", methods=["POST"])
+def create_community_post():
+    """Create a new anonymous community post with PII and rate-limit checks."""
+    rate_err = check_rate_limit("community_post", 10)
+    if rate_err:
+        return jsonify({"error": rate_err}), 429
+
+    payload = request.get_json(silent=True) or {}
+    category = (payload.get("category") or "").strip()
+    title = (payload.get("title") or "").strip()
+    body = (payload.get("body") or "").strip()
+
+    if category not in ALLOWED_COMMUNITY_CATEGORIES:
+        return jsonify({"error": "Please select a valid community category."}), 400
+    if len(title) < 4 or len(title) > 120:
+        return jsonify({"error": "Post title must be between 4 and 120 characters."}), 400
+    if len(body) < 10 or len(body) > 1000:
+        return jsonify({"error": "Post content must be between 10 and 1000 characters."}), 400
+
+    pii_err = contains_private_pii(f"{title} {body}")
+    if pii_err:
+        return jsonify({"error": pii_err}), 400
+
+    conn = get_db_connection()
+    try:
+        alias = get_or_create_community_alias(conn)
+        uid = session.get("user_id")
+        now_iso = datetime.now().isoformat()
+
+        cursor = conn.execute(
+            """
+            INSERT INTO community_posts (
+                author_alias, user_id, category, title, body, helpful_count, report_count, status, is_sample, created_at
+            ) VALUES (?, ?, ?, ?, ?, 0, 0, 'active', 0, ?)
+            """,
+            (alias, uid, category, title, body, now_iso),
+        )
+        conn.commit()
+        return jsonify({"message": "Post published anonymously.", "id": cursor.lastrowid, "alias": alias}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/community/posts/<int:post_id>/helpful", methods=["POST"])
+def mark_post_helpful(post_id):
+    """Mark a community post as helpful (once per session)."""
+    helpful_posts = list(session.get("helpful_posts") or [])
+    if post_id in helpful_posts:
+        return jsonify({"error": "You have already marked this post as helpful."}), 400
+
+    conn = get_db_connection()
+    try:
+        post = conn.execute(
+            "SELECT id FROM community_posts WHERE id = ? AND status = 'active'", (post_id,)
+        ).fetchone()
+        if not post:
+            return jsonify({"error": "Post not found."}), 404
+
+        conn.execute(
+            "UPDATE community_posts SET helpful_count = helpful_count + 1 WHERE id = ?",
+            (post_id,),
+        )
+        conn.commit()
+        helpful_posts.append(post_id)
+        session["helpful_posts"] = helpful_posts
+        return jsonify({"message": "Marked as helpful."})
+    finally:
+        conn.close()
+
+
+@app.route("/api/community/posts/<int:post_id>/comments", methods=["POST"])
+def create_community_comment(post_id):
+    """Add a comment or threaded reply to an active community post."""
+    rate_err = check_rate_limit("community_comment", 4)
+    if rate_err:
+        return jsonify({"error": rate_err}), 429
+
+    payload = request.get_json(silent=True) or {}
+    body = (payload.get("body") or "").strip()
+    parent_comment_id = payload.get("parent_comment_id")
+
+    if len(body) < 2 or len(body) > 600:
+        return jsonify({"error": "Comment must be between 2 and 600 characters."}), 400
+
+    pii_err = contains_private_pii(body)
+    if pii_err:
+        return jsonify({"error": pii_err}), 400
+
+    conn = get_db_connection()
+    try:
+        post = conn.execute(
+            "SELECT id FROM community_posts WHERE id = ? AND status = 'active'", (post_id,)
+        ).fetchone()
+        if not post:
+            return jsonify({"error": "Post not found."}), 404
+
+        if parent_comment_id is not None:
+            parent = conn.execute(
+                "SELECT id FROM community_comments WHERE id = ? AND post_id = ? AND status = 'active'",
+                (parent_comment_id, post_id),
+            ).fetchone()
+            if not parent:
+                return jsonify({"error": "Parent comment not found."}), 404
+
+        alias = get_or_create_community_alias(conn)
+        uid = session.get("user_id")
+        now_iso = datetime.now().isoformat()
+
+        conn.execute(
+            """
+            INSERT INTO community_comments (
+                post_id, parent_comment_id, author_alias, user_id, body, report_count, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, 0, 'active', ?)
+            """,
+            (post_id, parent_comment_id, alias, uid, body, now_iso),
+        )
+        conn.commit()
+        return jsonify({"message": "Comment added.", "alias": alias}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/community/report", methods=["POST"])
+def report_community_content():
+    """Allow users to report inappropriate community posts or comments."""
+    payload = request.get_json(silent=True) or {}
+    target_type = (payload.get("target_type") or "").strip().lower()
+    target_id = payload.get("target_id")
+    reason = (payload.get("reason") or "").strip()
+
+    if target_type not in ("post", "comment") or not target_id:
+        return jsonify({"error": "Invalid report target."}), 400
+    if len(reason) < 5 or len(reason) > 300:
+        return jsonify({"error": "Please provide a brief reason (5-300 characters)."}), 400
+
+    conn = get_db_connection()
+    try:
+        table = "community_posts" if target_type == "post" else "community_comments"
+        exists = conn.execute(f"SELECT id FROM {table} WHERE id = ?", (target_id,)).fetchone()
+        if not exists:
+            return jsonify({"error": "Target content not found."}), 404
+
+        alias = get_or_create_community_alias(conn)
+        now_iso = datetime.now().isoformat()
+
+        conn.execute(
+            """
+            INSERT INTO community_reports (target_type, target_id, reason, reporter_alias, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (target_type, target_id, reason, alias, now_iso),
+        )
+        conn.execute(
+            f"UPDATE {table} SET report_count = report_count + 1 WHERE id = ?",
+            (target_id,),
+        )
+        conn.commit()
+        return jsonify({"message": "Report submitted to administrators for moderation."}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/community", methods=["GET"])
+@admin_required
+def admin_list_community():
+    """Return community posts, reported comments, and moderation reports for staff."""
+    conn = get_db_connection()
+    try:
+        posts = conn.execute(
+            """
+            SELECT id, author_alias, category, title, body, helpful_count, report_count, status, is_sample, created_at
+            FROM community_posts
+            ORDER BY report_count DESC, id DESC
+            """
+        ).fetchall()
+        comments = conn.execute(
+            """
+            SELECT id, post_id, author_alias, body, report_count, status, created_at
+            FROM community_comments
+            WHERE report_count > 0 OR status != 'active'
+            ORDER BY report_count DESC, id DESC
+            """
+        ).fetchall()
+        reports = conn.execute(
+            """
+            SELECT id, target_type, target_id, reason, reporter_alias, created_at
+            FROM community_reports
+            ORDER BY id DESC
+            LIMIT 30
+            """
+        ).fetchall()
+        return jsonify(
+            {
+                "posts": [dict(p) for p in posts],
+                "comments": [dict(c) for c in comments],
+                "reports": [dict(r) for r in reports],
+            }
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/community/<target_type>/<int:target_id>", methods=["PATCH"])
+@admin_required
+def admin_moderate_community(target_type, target_id):
+    """Hide, remove, or restore a community post or comment."""
+    if target_type not in ("post", "comment"):
+        return jsonify({"error": "Invalid target type."}), 400
+
+    payload = request.get_json(silent=True) or {}
+    new_status = (payload.get("status") or "").strip().lower()
+    if new_status not in ("active", "hidden", "removed"):
+        return jsonify({"error": "Status must be active, hidden, or removed."}), 400
+
+    table = "community_posts" if target_type == "post" else "community_comments"
+    conn = get_db_connection()
+    try:
+        exists = conn.execute(f"SELECT id FROM {table} WHERE id = ?", (target_id,)).fetchone()
+        if not exists:
+            return jsonify({"error": "Content not found."}), 404
+
+        conn.execute(f"UPDATE {table} SET status = ? WHERE id = ?", (new_status, target_id))
+        conn.commit()
+        return jsonify({"message": f"Community {target_type} marked as {new_status}."})
     finally:
         conn.close()
 

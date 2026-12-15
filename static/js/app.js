@@ -25,7 +25,9 @@
         currentView: "home",
         activeModalItemId: null,
         searchTimer: null,
+        communitySearchTimer: null,
         adminSearchTimer: null,
+        reportTarget: null, // { type: 'post'|'comment', id: number }
         adminAuthenticated: false,
         studentAuthenticated: false,
         studentUser: null,
@@ -111,7 +113,7 @@
     // Navigation & View Switching
     // -----------------------------------------------------------------------
     function navigateTo(viewName, options = {}) {
-        const validViews = ["home", "browse", "map", "report", "analytics", "inbox", "admin"];
+        const validViews = ["home", "browse", "map", "report", "analytics", "community", "inbox", "admin"];
         const target = validViews.includes(viewName) ? viewName : "home";
         state.currentView = target;
 
@@ -149,6 +151,8 @@
             prepareReportForm(options.reportType);
         } else if (target === "analytics") {
             loadAnalyticsView();
+        } else if (target === "community") {
+            loadCommunityView();
         } else if (target === "inbox") {
             loadInboxView();
         } else if (target === "admin") {
@@ -1122,6 +1126,269 @@
     }
 
     // -----------------------------------------------------------------------
+    // CampusConnect: Anonymous Campus Community
+    // -----------------------------------------------------------------------
+    async function loadCommunityView() {
+        const q = $("#communitySearch").value.trim();
+        const cat = $("#communityFilterCat").value;
+        const sort = $("#communitySort").value;
+        const params = new URLSearchParams();
+        if (q) params.set("q", q);
+        if (cat) params.set("category", cat);
+        if (sort) params.set("sort", sort);
+
+        const list = $("#communityPostsList");
+        const empty = $("#communityEmptyState");
+
+        try {
+            const data = await apiRequest(`/api/community/posts?${params.toString()}`);
+            $("#communityAliasBadge").textContent = data.alias || "Anonymous";
+            const posts = data.posts || [];
+
+            if (!posts.length) {
+                list.innerHTML = "";
+                empty.classList.remove("hidden");
+                empty.innerHTML = `<strong class="text-indigo-950 block mb-1">No community posts match your filters</strong><span>Try clearing the search or be the first to start a discussion!</span>`;
+                return;
+            }
+
+            empty.classList.add("hidden");
+            list.innerHTML = posts.map(renderCommunityPost).join("");
+            attachCommunityPostListeners(list);
+        } catch (err) {
+            showToast("Unable to load community posts.", "error");
+        }
+    }
+
+    function renderCommentNode(comment, repliesByParent, depth = 0) {
+        const children = repliesByParent[comment.id] || [];
+        const indentCls = depth > 0 ? "ml-5 pl-3 border-l-2 border-indigo-100" : "";
+        const childrenHtml = children.map((ch) => renderCommentNode(ch, repliesByParent, depth + 1)).join("");
+
+        return `
+            <div class="${indentCls} py-2">
+                <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs">
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <strong class="text-teal-800">${escapeHtml(comment.author_alias)}</strong>
+                        <div class="flex items-center gap-2">
+                            <button type="button" class="reply-comment-btn text-indigo-900 hover:underline font-semibold" data-post-id="${comment.post_id}" data-comment-id="${comment.id}" data-alias="${escapeHtml(comment.author_alias)}">
+                                Reply
+                            </button>
+                            <button type="button" class="report-content-btn text-slate-500 hover:text-red-700" data-type="comment" data-id="${comment.id}">
+                                Report
+                            </button>
+                        </div>
+                    </div>
+                    <p class="text-slate-700">${escapeHtml(comment.body)}</p>
+                </div>
+                ${childrenHtml}
+            </div>
+        `;
+    }
+
+    function renderCommunityPost(post) {
+        const comments = post.comments || [];
+        const topLevel = [];
+        const repliesByParent = {};
+        comments.forEach((c) => {
+            if (c.parent_comment_id) {
+                repliesByParent[c.parent_comment_id] = repliesByParent[c.parent_comment_id] || [];
+                repliesByParent[c.parent_comment_id].push(c);
+            } else {
+                topLevel.push(c);
+            }
+        });
+
+        const commentsHtml = topLevel.length
+            ? topLevel.map((c) => renderCommentNode(c, repliesByParent, 0)).join("")
+            : `<p class="text-xs text-slate-400">No comments yet. Start the conversation below.</p>`;
+
+        const sampleBadge = post.is_sample
+            ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">Sample Post</span>`
+            : "";
+
+        return `
+            <article class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                <div class="flex items-center justify-between gap-2 flex-wrap mb-2">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span class="text-xs font-bold text-teal-800 bg-teal-50 px-2.5 py-0.5 rounded-full">${escapeHtml(post.author_alias)}</span>
+                        <span class="text-xs font-semibold text-indigo-900 bg-indigo-50 px-2.5 py-0.5 rounded-full">${escapeHtml(post.category)}</span>
+                        ${sampleBadge}
+                    </div>
+                    <button type="button" class="report-content-btn text-xs text-slate-500 hover:text-red-700" data-type="post" data-id="${post.id}">
+                        Report Post
+                    </button>
+                </div>
+                <h3 class="text-base font-bold text-indigo-950 mb-1">${escapeHtml(post.title)}</h3>
+                <p class="text-sm text-slate-700 mb-3 whitespace-pre-line">${escapeHtml(post.body)}</p>
+
+                <div class="flex items-center gap-3 pb-3 border-b border-slate-100">
+                    <button type="button" class="helpful-post-btn px-3 py-1 rounded-lg border text-xs font-semibold ${
+                        post.user_marked_helpful
+                            ? "border-teal-600 bg-teal-50 text-teal-800"
+                            : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+                    }" data-id="${post.id}">
+                        Helpful (${post.helpful_count})
+                    </button>
+                    <span class="text-xs text-slate-500">${comments.length} ${comments.length === 1 ? "comment" : "comments"}</span>
+                </div>
+
+                <div class="mt-3 space-y-1">${commentsHtml}</div>
+
+                <form class="community-comment-form mt-3 flex flex-col gap-2" data-post-id="${post.id}">
+                    <div class="reply-indicator hidden text-[11px] text-indigo-900 bg-indigo-50 px-2.5 py-1 rounded flex items-center justify-between">
+                        <span class="reply-target-text"></span>
+                        <button type="button" class="cancel-reply-btn font-semibold underline">Cancel</button>
+                    </div>
+                    <div class="flex gap-2">
+                        <input type="hidden" name="parent_comment_id" value="">
+                        <input type="text" required maxlength="600" placeholder="Add an anonymous comment..."
+                            class="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-xs focus:outline-none focus:border-indigo-900">
+                        <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white text-xs font-semibold">
+                            Comment
+                        </button>
+                    </div>
+                </form>
+            </article>
+        `;
+    }
+
+    function attachCommunityPostListeners(container) {
+        container.querySelectorAll(".helpful-post-btn").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+                try {
+                    await apiRequest(`/api/community/posts/${btn.dataset.id}/helpful`, { method: "POST" });
+                    await loadCommunityView();
+                } catch (err) {
+                    showToast(err.message, "error");
+                }
+            });
+        });
+
+        container.querySelectorAll(".reply-comment-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const form = container.querySelector(`.community-comment-form[data-post-id="${btn.dataset.postId}"]`);
+                if (!form) return;
+                form.querySelector('input[name="parent_comment_id"]').value = btn.dataset.commentId;
+                const indicator = form.querySelector(".reply-indicator");
+                indicator.querySelector(".reply-target-text").textContent = `Replying to ${btn.dataset.alias}`;
+                indicator.classList.remove("hidden");
+                form.querySelector('input[type="text"]').focus();
+            });
+        });
+
+        container.querySelectorAll(".cancel-reply-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const form = btn.closest(".community-comment-form");
+                form.querySelector('input[name="parent_comment_id"]').value = "";
+                form.querySelector(".reply-indicator").classList.add("hidden");
+            });
+        });
+
+        container.querySelectorAll(".community-comment-form").forEach((form) => {
+            form.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const textInput = form.querySelector('input[type="text"]');
+                const parentIdVal = form.querySelector('input[name="parent_comment_id"]').value;
+                const body = textInput.value.trim();
+                if (body.length < 2) return;
+
+                try {
+                    await apiRequest(`/api/community/posts/${form.dataset.postId}/comments`, {
+                        method: "POST",
+                        body: JSON.stringify({
+                            body,
+                            parent_comment_id: parentIdVal ? Number(parentIdVal) : null,
+                        }),
+                    });
+                    showToast("Comment posted anonymously.", "success");
+                    await loadCommunityView();
+                } catch (err) {
+                    showToast(err.message, "error");
+                }
+            });
+        });
+
+        container.querySelectorAll(".report-content-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                state.reportTarget = { type: btn.dataset.type, id: Number(btn.dataset.id) };
+                $("#communityReportForm").reset();
+                $("#communityReportErr").classList.add("hidden");
+                $("#communityReportModal").classList.remove("hidden");
+            });
+        });
+    }
+
+    function setupCommunity() {
+        $("#communityPostForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const errBox = $("#communityPostError");
+            const okBox = $("#communityPostSuccess");
+            const btn = $("#communityPostBtn");
+            errBox.classList.add("hidden");
+            okBox.classList.add("hidden");
+
+            const payload = {
+                category: $("#communityCategory").value,
+                title: $("#communityTitle").value.trim(),
+                body: $("#communityBody").value.trim(),
+            };
+
+            btn.disabled = true;
+            btn.textContent = "Publishing...";
+            try {
+                const res = await apiRequest("/api/community/posts", {
+                    method: "POST",
+                    body: JSON.stringify(payload),
+                });
+                $("#communityPostForm").reset();
+                okBox.textContent = `Published anonymously as ${res.alias}!`;
+                okBox.classList.remove("hidden");
+                await loadCommunityView();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.classList.remove("hidden");
+            } finally {
+                btn.disabled = false;
+                btn.textContent = "Publish Anonymously";
+            }
+        });
+
+        $("#communitySearch").addEventListener("input", () => {
+            clearTimeout(state.communitySearchTimer);
+            state.communitySearchTimer = setTimeout(loadCommunityView, 250);
+        });
+        $("#communityFilterCat").addEventListener("change", loadCommunityView);
+        $("#communitySort").addEventListener("change", loadCommunityView);
+
+        $("#closeCommunityReportBtn").addEventListener("click", () => {
+            $("#communityReportModal").classList.add("hidden");
+        });
+
+        $("#communityReportForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            if (!state.reportTarget) return;
+            const errBox = $("#communityReportErr");
+            errBox.classList.add("hidden");
+            try {
+                await apiRequest("/api/community/report", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        target_type: state.reportTarget.type,
+                        target_id: state.reportTarget.id,
+                        reason: $("#communityReportReason").value.trim(),
+                    }),
+                });
+                $("#communityReportModal").classList.add("hidden");
+                showToast("Report submitted for admin moderation.", "success");
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.classList.remove("hidden");
+            }
+        });
+    }
+
+    // -----------------------------------------------------------------------
     // Private Student Inbox, Notifications & Auth
     // -----------------------------------------------------------------------
     async function checkStudentSession() {
@@ -1399,17 +1666,19 @@
         if (searchQ) params.set("q", searchQ);
 
         try {
-            const [itemsData, claimsData, stats, notifsData] = await Promise.all([
+            const [itemsData, claimsData, stats, notifsData, commData] = await Promise.all([
                 apiRequest(`/api/admin/items?${params.toString()}`),
                 apiRequest("/api/admin/claims"),
                 apiRequest("/api/stats"),
                 apiRequest("/api/admin/notifications"),
+                apiRequest("/api/admin/community"),
             ]);
 
             renderAdminSummary(stats, claimsData.claims || []);
             renderAdminNotifications(notifsData.notifications || []);
             renderAdminItemsTable(itemsData.items || []);
             renderAdminClaims(claimsData.claims || []);
+            renderAdminCommunityModeration(commData);
         } catch (err) {
             if (err.status === 401) {
                 state.adminAuthenticated = false;
@@ -1418,6 +1687,76 @@
                 showToast(err.message, "error");
             }
         }
+    }
+
+    function renderAdminCommunityModeration(commData) {
+        const container = $("#adminCommunityList");
+        const posts = commData.posts || [];
+        const comments = commData.comments || [];
+
+        if (!posts.length && !comments.length) {
+            container.innerHTML = `<p class="text-xs text-slate-500">No community posts to moderate.</p>`;
+            return;
+        }
+
+        const postRows = posts
+            .map((p) => {
+                const statusBadge =
+                    p.status === "active"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-red-100 text-red-800";
+                return `
+                    <div class="border border-slate-200 rounded-lg p-3 bg-slate-50 flex flex-wrap items-center justify-between gap-3 text-xs">
+                        <div>
+                            <div class="flex items-center gap-2 mb-1">
+                                <strong class="text-indigo-950">[Post #${p.id}] ${escapeHtml(p.title)}</strong>
+                                <span class="px-2 py-0.5 rounded-full font-semibold ${statusBadge}">${escapeHtml(p.status)}</span>
+                                ${p.report_count > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold">${p.report_count} report(s)</span>` : ""}
+                            </div>
+                            <div class="text-slate-600">By ${escapeHtml(p.author_alias)} &bull; ${escapeHtml(p.category)}</div>
+                        </div>
+                        <div class="flex gap-1.5">
+                            ${p.status !== "hidden" ? `<button type="button" class="mod-action-btn px-2.5 py-1 rounded bg-amber-600 text-white font-semibold" data-type="post" data-id="${p.id}" data-status="hidden">Hide</button>` : ""}
+                            ${p.status !== "removed" ? `<button type="button" class="mod-action-btn px-2.5 py-1 rounded bg-red-600 text-white font-semibold" data-type="post" data-id="${p.id}" data-status="removed">Remove</button>` : ""}
+                            ${p.status !== "active" ? `<button type="button" class="mod-action-btn px-2.5 py-1 rounded bg-teal-600 text-white font-semibold" data-type="post" data-id="${p.id}" data-status="active">Restore</button>` : ""}
+                        </div>
+                    </div>
+                `;
+            })
+            .join("");
+
+        const commentRows = comments
+            .map((c) => `
+                <div class="border border-amber-200 rounded-lg p-3 bg-amber-50/50 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div>
+                        <strong class="text-indigo-950">[Comment #${c.id} on Post #${c.post_id}]</strong>
+                        <span class="ml-1 font-semibold">(${escapeHtml(c.status)}, ${c.report_count} reports)</span>
+                        <div class="text-slate-700 mt-0.5">${escapeHtml(c.body)}</div>
+                    </div>
+                    <div class="flex gap-1.5">
+                        ${c.status !== "hidden" ? `<button type="button" class="mod-action-btn px-2.5 py-1 rounded bg-amber-600 text-white font-semibold" data-type="comment" data-id="${c.id}" data-status="hidden">Hide</button>` : ""}
+                        ${c.status !== "removed" ? `<button type="button" class="mod-action-btn px-2.5 py-1 rounded bg-red-600 text-white font-semibold" data-type="comment" data-id="${c.id}" data-status="removed">Remove</button>` : ""}
+                        ${c.status !== "active" ? `<button type="button" class="mod-action-btn px-2.5 py-1 rounded bg-teal-600 text-white font-semibold" data-type="comment" data-id="${c.id}" data-status="active">Restore</button>` : ""}
+                    </div>
+                </div>
+            `)
+            .join("");
+
+        container.innerHTML = postRows + commentRows;
+        container.querySelectorAll(".mod-action-btn").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+                try {
+                    await apiRequest(`/api/admin/community/${btn.dataset.type}/${btn.dataset.id}`, {
+                        method: "PATCH",
+                        body: JSON.stringify({ status: btn.dataset.status }),
+                    });
+                    showToast(`Content marked as ${btn.dataset.status}.`, "success");
+                    await loadAdminDashboardData();
+                } catch (err) {
+                    showToast(err.message, "error");
+                }
+            });
+        });
     }
 
     function renderAdminNotifications(notifs) {
@@ -1688,6 +2027,7 @@
         setupReportForm();
         setupModalAndClaims();
         setupAnalytics();
+        setupCommunity();
         setupInbox();
         setupAdmin();
 

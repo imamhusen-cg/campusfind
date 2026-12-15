@@ -12,6 +12,7 @@ Tables:
 
 import json
 import os
+import random
 import sqlite3
 from datetime import datetime, timedelta
 from werkzeug.security import generate_password_hash
@@ -37,6 +38,21 @@ CAMPUS_LOCATIONS = {
 }
 
 
+ALIAS_ADJECTIVES = [
+    "Blue", "Quiet", "Swift", "Amber", "Silver", "Calm", "Bright", "Clever",
+    "Gentle", "Solar", "Teal", "Indigo", "Brisk", "Noble", "Lunar", "Crisp",
+]
+ALIAS_ANIMALS = [
+    "Falcon", "Panda", "Otter", "Finch", "Lynx", "Koala", "Heron", "Fox",
+    "Badger", "Sparrow", "Dolphin", "Owl", "Tiger", "Robin", "Deer", "Wolf",
+]
+
+
+def generate_random_alias():
+    """Generate a friendly anonymous pseudonym such as BlueFalcon27 or QuietPanda14."""
+    return f"{random.choice(ALIAS_ADJECTIVES)}{random.choice(ALIAS_ANIMALS)}{random.randint(10, 99)}"
+
+
 def get_db_connection():
     """Create and return a SQLite connection with row_factory enabled."""
     conn = sqlite3.connect(DATABASE_PATH)
@@ -51,7 +67,7 @@ def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # 1. Student / User accounts table (hashed passwords)
+    # 1. Student / User accounts table (hashed passwords + stable community alias)
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS users (
@@ -59,6 +75,7 @@ def init_db():
             username TEXT UNIQUE NOT NULL,
             password_hash TEXT NOT NULL,
             display_name TEXT NOT NULL,
+            community_alias TEXT NOT NULL DEFAULT 'CampusMember10',
             is_demo INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL
         );
@@ -163,24 +180,78 @@ def init_db():
         """
     )
 
+    # 7. CampusConnect: Anonymous Community Posts
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS community_posts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            author_alias TEXT NOT NULL,
+            user_id INTEGER DEFAULT NULL,
+            category TEXT NOT NULL CHECK(category IN ('Lost & Found', 'Campus Questions', 'General Discussion', 'Suggestions')),
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            helpful_count INTEGER NOT NULL DEFAULT 0,
+            report_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'hidden', 'removed')),
+            is_sample INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+        );
+        """
+    )
+
+    # 8. CampusConnect: Threaded Comments & Replies
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS community_comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            post_id INTEGER NOT NULL,
+            parent_comment_id INTEGER DEFAULT NULL,
+            author_alias TEXT NOT NULL,
+            user_id INTEGER DEFAULT NULL,
+            body TEXT NOT NULL,
+            report_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'hidden', 'removed')),
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (post_id) REFERENCES community_posts (id) ON DELETE CASCADE,
+            FOREIGN KEY (parent_comment_id) REFERENCES community_comments (id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+        );
+        """
+    )
+
+    # 9. CampusConnect: Moderation Reports
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS community_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            target_type TEXT NOT NULL CHECK(target_type IN ('post', 'comment')),
+            target_id INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            reporter_alias TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+
     now = datetime.now()
 
     # Seed two clearly labelled Demo Student accounts for classroom demonstration
     demo_users = [
-        ("student_a", "demo123", "Aarav (Demo Student A)"),
-        ("student_b", "demo123", "Priya (Demo Student B)"),
+        ("student_a", "demo123", "Aarav (Demo Student A)", "BlueFalcon27"),
+        ("student_b", "demo123", "Priya (Demo Student B)", "QuietPanda14"),
     ]
-    for uname, pwd, dname in demo_users:
+    for uname, pwd, dname, alias in demo_users:
         existing_u = cursor.execute(
             "SELECT id FROM users WHERE username = ?", (uname,)
         ).fetchone()
         if not existing_u:
             cursor.execute(
                 """
-                INSERT INTO users (username, password_hash, display_name, is_demo, created_at)
-                VALUES (?, ?, ?, 1, ?)
+                INSERT INTO users (username, password_hash, display_name, community_alias, is_demo, created_at)
+                VALUES (?, ?, ?, ?, 1, ?)
                 """,
-                (uname, generate_password_hash(pwd), dname, now.isoformat()),
+                (uname, generate_password_hash(pwd), dname, alias, now.isoformat()),
             )
 
     student_a = cursor.execute(
@@ -387,6 +458,92 @@ def init_db():
                     "New Claim Submitted (Sample)",
                     "Claim CLM-2026-0001 was submitted for CF-2026-0003 (Spiral-bound engineering notebook).",
                     (now - timedelta(days=1)).isoformat(),
+                ),
+            )
+
+    # Seed sample CampusConnect community posts if empty
+    community_count = cursor.execute("SELECT COUNT(*) FROM community_posts").fetchone()[0]
+    if community_count == 0:
+        sample_posts = [
+            (
+                "BlueFalcon27",
+                student_a_id,
+                "Lost & Found",
+                "Tip: Check the Social Welfare Desk after 4 PM",
+                "Most items found in morning lectures are logged at the Social Welfare Dean's office by late afternoon. Always check Browse Items with your item's category too.",
+                4,
+                0,
+                "active",
+                1,
+                (now - timedelta(hours=18)).isoformat(),
+            ),
+            (
+                "QuietPanda14",
+                student_b_id,
+                "Campus Questions",
+                "Where do we submit items found in Computer Lab 2?",
+                "If a lab assistant is not at the desk after evening hours, is it better to leave found USB drives at the Main Block security desk?",
+                2,
+                0,
+                "active",
+                1,
+                (now - timedelta(hours=10)).isoformat(),
+            ),
+            (
+                "SilverOtter42",
+                None,
+                "Suggestions",
+                "Add a QR code poster for CampusFind near the Central Canteen",
+                "A small QR code near the canteen notice board would help students quickly report misplaced bottles or calculators.",
+                5,
+                0,
+                "active",
+                1,
+                (now - timedelta(hours=5)).isoformat(),
+            ),
+        ]
+        for p in sample_posts:
+            cursor.execute(
+                """
+                INSERT INTO community_posts (
+                    author_alias, user_id, category, title, body,
+                    helpful_count, report_count, status, is_sample, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                p,
+            )
+
+        second_post = cursor.execute(
+            "SELECT id FROM community_posts WHERE title LIKE '%Computer Lab 2%'"
+        ).fetchone()
+        if second_post:
+            c1 = cursor.execute(
+                """
+                INSERT INTO community_comments (
+                    post_id, parent_comment_id, author_alias, user_id, body, status, created_at
+                ) VALUES (?, NULL, ?, ?, ?, 'active', ?)
+                """,
+                (
+                    second_post["id"],
+                    "BlueFalcon27",
+                    student_a_id,
+                    "Yes, the Main Block security desk holds after-hours items and hands them to the Social Welfare office the next morning.",
+                    (now - timedelta(hours=8)).isoformat(),
+                ),
+            )
+            cursor.execute(
+                """
+                INSERT INTO community_comments (
+                    post_id, parent_comment_id, author_alias, user_id, body, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'active', ?)
+                """,
+                (
+                    second_post["id"],
+                    c1.lastrowid,
+                    "QuietPanda14",
+                    student_b_id,
+                    "Got it, thanks for confirming!",
+                    (now - timedelta(hours=7)).isoformat(),
                 ),
             )
 
