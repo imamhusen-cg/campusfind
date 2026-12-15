@@ -178,6 +178,10 @@
             navigateTo("report", { reportType: "lost" });
         });
 
+        $("#smartMatchTryBtn").addEventListener("click", () => {
+            navigateTo("report", { reportType: "lost" });
+        });
+
         $("#heroReportFoundBtn").addEventListener("click", () => {
             navigateTo("report", { reportType: "found" });
         });

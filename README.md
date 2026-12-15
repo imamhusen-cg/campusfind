@@ -10,7 +10,6 @@ CampusFind is a responsive full-stack College Lost-and-Found Portal designed to 
 
 - **HTML5** (`templates/index.html`)
 - **Tailwind CSS (via CDN)** — utility-first styling and responsive layouts *(requires internet connection; use a compiled Tailwind build for production)*
-- **Leaflet.js & OpenStreetMap (via CDN)** — interactive predefined campus location map
 - **Chart.js (via CDN)** — recovery analytics charts
 - **Vanilla JavaScript** (`static/js/app.js`)
 - **Python Flask** (`app.py`)
@@ -31,10 +30,10 @@ CampusFind is a responsive full-stack College Lost-and-Found Portal designed to 
 
 ### Implemented (Flask + SQLite)
 - **Photo Uploads:** Multi-image upload, previews, replace/remove, server-side validation, and safe image serving.
-- **Browse & Item Details:** Search, type/category/campus-zone/status filters, newest-first sorting, large image gallery modal.
-- **Smart Match Finder:** Explainable rule-based Python matching (`find_smart_matches` in `app.py`) comparing Lost reports against Found items using category, colour keywords, description overlap, campus zone, and 7-day date proximity.
-- **Privacy-First Claims:** Collects identifying characteristics, optional supporting info, and private contact method; hidden from public endpoints and reviewed by staff.
-- **Campus Map:** Leaflet.js + OpenStreetMap showing 6 predefined campus zones (no live student GPS collected) with click-to-filter item listings.
+- **My Reports & Browse:** Search, type/category/campus-location/status filters, newest-first sorting, large image gallery modal, and a dedicated **My Reports** tab.
+- **Smart Match Finder:** Explainable rule-based Python matching (`find_smart_matches` in `app.py`) comparing Lost reports against Found items using category, colour keywords, description overlap, campus location, and 7-day date proximity.
+- **Privacy-First Claims & Inbox:** Collects identifying characteristics, optional supporting info, and private contact method; includes a 3-tab Inbox (**Messages**, **Notifications**, **My Claims**) with anonymous aliases and Demo Mode accounts (`student_a`, `student_b`).
+- **CampusConnect (Anonymous Community):** Anonymous student discussions with stable pseudonyms (`BlueFalcon27`, `QuietPanda14`), category filters, threaded comments, PII guard, rate limiting, and admin moderation.
 - **Recovery Analytics:** Live SQLite counts, Lost vs. Found doughnut chart, Category bar chart, and Average Recovery Time computed from valid `returned_at` timestamps.
 - **Admin Demo Dashboard:** Protected by Flask session authentication (`dean_staff` / `campusfind-demo` hashed with `werkzeug.security`), showing photo thumbnails, status updates, and side-by-side claim verification.
 
