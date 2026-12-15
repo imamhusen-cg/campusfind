@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CampusFind — College Lost-and-Found Portal</title>
+    <!-- Tailwind CSS via CDN for quick prototype (requires internet connection; use a compiled build for production) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col antialiased">
+
+    <!-- Top Navigation Bar -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-40">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between min-h-[68px] gap-4">
+            <a href="#home" class="flex items-center gap-3 text-slate-900 no-underline" data-nav="home" aria-label="CampusFind Home">
+                <span class="relative w-9 h-9 bg-indigo-900 rounded-lg inline-flex items-center justify-center shrink-0" aria-hidden="true">
+                    <span class="w-3.5 h-3.5 border-2 border-white rounded-full -translate-x-0.5 -translate-y-0.5"></span>
+                    <span class="absolute w-2 h-0.5 bg-teal-300 rounded rotate-45 translate-x-1.5 translate-y-1.5"></span>
+                </span>
+                <span class="flex flex-col">
+                    <span class="text-lg font-bold text-indigo-950 leading-tight">CampusFind</span>
+                    <span class="text-xs text-slate-500">Lost something? Let's bring it back.</span>
+                </span>
+            </a>
+
+            <button class="sm:hidden inline-flex flex-col gap-1 p-2 border border-slate-200 rounded-md bg-white" id="mobileMenuBtn" aria-label="Toggle navigation menu" aria-expanded="false">
+                <span class="block w-5 h-0.5 bg-slate-800"></span>
+                <span class="block w-5 h-0.5 bg-slate-800"></span>
+                <span class="block w-5 h-0.5 bg-slate-800"></span>
+            </button>
+
+            <nav id="mainNav" class="hidden sm:flex sm:items-center sm:gap-1.5 absolute sm:static top-[68px] left-0 right-0 bg-white sm:bg-transparent border-b sm:border-0 border-slate-200 p-4 sm:p-0 flex-col sm:flex-row shadow-md sm:shadow-none" aria-label="Primary navigation">
+                <a href="#home" class="nav-link px-3 py-2 rounded-md text-sm font-medium text-indigo-900 bg-indigo-50" data-nav="home">Home</a>
+                <a href="#browse" class="nav-link px-3 py-2 rounded-md text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900" data-nav="browse">Browse Items</a>
+                <a href="#report" class="nav-link px-3 py-2 rounded-md text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900" data-nav="report">Report an Item</a>
+                <a href="#admin" class="nav-link nav-link-admin sm:ml-2 px-3 py-2 rounded-md text-sm font-medium text-slate-700 border border-slate-300 hover:bg-slate-100" data-nav="admin">Admin Demo</a>
+            </nav>
+        </div>
+    </header>
+
+    <!-- Global Toast Notifications -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2" aria-live="polite"></div>
+
+    <main class="flex-1">
+        <!-- =========================================================
+             VIEW 1: HOME PAGE
+             ========================================================= -->
+        <section id="view-home" class="view-section">
+            <!-- Hero Section -->
+            <div class="bg-white border-b border-slate-200 py-10">
+                <div class="max-w-6xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+                    <div class="lg:col-span-7">
+                        <span class="inline-block text-xs font-semibold px-3 py-1 rounded-full bg-indigo-50 text-indigo-900 mb-3">
+                            College Community Project Prototype
+                        </span>
+                        <h1 id="heroHeading" class="text-3xl sm:text-4xl font-bold text-indigo-950 tracking-tight mb-3">
+                            Lost something on campus?
+                        </h1>
+                        <p class="text-slate-600 text-base sm:text-lg max-w-2xl mb-6">
+                            CampusFind is a centralized, searchable lost-and-found portal built to complement our
+                            Social Welfare Dean's announcements. Report misplaced belongings, search found items,
+                            and submit verified ownership claims in one place.
+                        </p>
+                        <div class="flex flex-wrap gap-3">
+                            <button type="button" id="heroReportLostBtn" class="px-5 py-2.5 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white font-semibold text-sm transition">
+                                Report Lost Item
+                            </button>
+                            <button type="button" id="heroReportFoundBtn" class="px-5 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm transition">
+                                Report Found Item
+                            </button>
+                            <button type="button" data-nav-btn="browse" class="px-5 py-2.5 rounded-lg bg-white border border-slate-300 hover:border-indigo-900 hover:bg-slate-50 text-indigo-900 font-semibold text-sm transition">
+                                Browse Listings
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-6 shadow-sm">
+                        <h2 class="text-base font-bold text-indigo-950 mb-3">How CampusFind Helps</h2>
+                        <ul class="space-y-2 text-sm text-slate-600 list-disc pl-5">
+                            <li>Searchable campus-wide lost and found directory</li>
+                            <li>Private ownership verification before item handover</li>
+                            <li>Unique reference tracking for every submitted report</li>
+                            <li>Staff review dashboard for the Social Welfare office</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Summary Statistics Cards -->
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-7">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="homeStatsGrid">
+                    <article class="bg-white border border-slate-200 border-t-4 border-t-indigo-900 rounded-xl p-5 shadow-sm">
+                        <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Total Reports</span>
+                        <strong class="block text-3xl font-bold text-indigo-950 my-1" id="statTotal">—</strong>
+                        <span class="text-xs text-slate-500">Active &amp; archived records</span>
+                    </article>
+                    <article class="bg-white border border-slate-200 border-t-4 border-t-red-600 rounded-xl p-5 shadow-sm">
+                        <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Lost Items</span>
+                        <strong class="block text-3xl font-bold text-indigo-950 my-1" id="statLost">—</strong>
+                        <span class="text-xs text-slate-500">Reported missing on campus</span>
+                    </article>
+                    <article class="bg-white border border-slate-200 border-t-4 border-t-teal-600 rounded-xl p-5 shadow-sm">
+                        <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Found Items</span>
+                        <strong class="block text-3xl font-bold text-indigo-950 my-1" id="statFound">—</strong>
+                        <span class="text-xs text-slate-500">Turned in or spotted</span>
+                    </article>
+                    <article class="bg-white border border-slate-200 border-t-4 border-t-emerald-600 rounded-xl p-5 shadow-sm">
+                        <span class="text-xs font-semibold uppercase tracking-wide text-slate-500">Returned Items</span>
+                        <strong class="block text-3xl font-bold text-indigo-950 my-1" id="statReturned">—</strong>
+                        <span class="text-xs text-slate-500">Verified &amp; recovered</span>
+                    </article>
+                </div>
+            </div>
+
+            <!-- Recently Reported Items -->
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+                <div class="flex flex-wrap items-end justify-between gap-4 mb-5">
+                    <div>
+                        <h2 class="text-2xl font-bold text-indigo-950">Recently Reported Items</h2>
+                        <p class="text-sm text-slate-600">Latest lost and found listings across campus (sample records are clearly labelled).</p>
+                    </div>
+                    <button type="button" data-nav-btn="browse" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-indigo-900 text-sm font-semibold">
+                        View All Items &rarr;
+                    </button>
+                </div>
+
+                <div id="recentItemsState" class="hidden bg-white border border-dashed border-slate-300 rounded-xl p-8 text-center text-slate-600"></div>
+                <div id="recentItemsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+            </div>
+
+            <!-- How It Works Section -->
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+                <div class="mb-5">
+                    <h2 class="text-2xl font-bold text-indigo-950">How It Works</h2>
+                    <p class="text-sm text-slate-600">A simple, privacy-aware process from report to verified recovery.</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <article class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                        <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-indigo-50 text-indigo-900 font-bold text-sm mb-3">1</span>
+                        <h3 class="font-bold text-indigo-950 mb-1">Report an item</h3>
+                        <p class="text-sm text-slate-600">Submit a Lost or Found report with the campus location, date, and a brief public description.</p>
+                    </article>
+                    <article class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                        <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-indigo-50 text-indigo-900 font-bold text-sm mb-3">2</span>
+                        <h3 class="font-bold text-indigo-950 mb-1">Search or find a possible match</h3>
+                        <p class="text-sm text-slate-600">Browse listings by keyword, category, or status to check if your belonging has been turned in.</p>
+                    </article>
+                    <article class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                        <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-indigo-50 text-indigo-900 font-bold text-sm mb-3">3</span>
+                        <h3 class="font-bold text-indigo-950 mb-1">Submit a claim</h3>
+                        <p class="text-sm text-slate-600">Provide private identifying details (such as stickers, markings, or contents) that only the owner knows.</p>
+                    </article>
+                    <article class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                        <span class="inline-flex items-center justify-center w-8 h-8 rounded-full bg-indigo-50 text-indigo-900 font-bold text-sm mb-3">4</span>
+                        <h3 class="font-bold text-indigo-950 mb-1">Verify ownership and recover</h3>
+                        <p class="text-sm text-slate-600">Authorized staff review your claim against private notes before approving handover at the office.</p>
+                    </article>
+                </div>
+            </div>
+
+            <!-- Research, Evaluation & UN SDG 12 Section -->
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-7">
+                <div class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+                    <span class="inline-block text-xs font-semibold px-3 py-1 rounded-full bg-teal-50 text-teal-800 mb-2">
+                        Academic Evaluation Plan
+                    </span>
+                    <h2 class="text-2xl font-bold text-indigo-950 mb-4">Project Evaluation &amp; Sustainability</h2>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        <div class="lg:col-span-7">
+                            <h3 class="font-bold text-indigo-950 mb-2">How We Plan to Evaluate CampusFind</h3>
+                            <p class="text-sm text-slate-600 mb-3">
+                                Because this is a pre-deployment prototype, no live user-study results are claimed yet.
+                                During campus pilot testing, we plan to measure:
+                            </p>
+                            <ul class="space-y-1.5 text-sm text-slate-600 list-disc pl-5">
+                                <li><strong>Time taken to find a relevant item:</strong> How quickly a student can locate a matching listing using search and filters.</li>
+                                <li><strong>Report submission completion time:</strong> Time required to submit a complete, valid lost or found report.</li>
+                                <li><strong>Search success rate:</strong> Percentage of test scenarios where users locate the correct seeded record.</li>
+                                <li><strong>User feedback on usability:</strong> Clarity of navigation, form validation, and claim instructions.</li>
+                                <li><strong>Recovery outcomes:</strong> Follow-up tracking of verified returns, if post-pilot data becomes available.</li>
+                            </ul>
+                        </div>
+
+                        <div class="lg:col-span-5 bg-teal-50 border border-teal-200 rounded-xl p-5">
+                            <h3 class="font-bold text-teal-950 mb-2">Connection to UN SDG 12</h3>
+                            <p class="text-sm text-slate-700 mb-3">
+                                <strong>Responsible Consumption and Production:</strong> Every calculator, water bottle,
+                                notebook, or electronic accessory recovered through campus lost-and-found systems may
+                                help students avoid unnecessary replacement purchases and reduce avoidable waste.
+                            </p>
+                            <p class="text-xs text-slate-600">
+                                <em>Note:</em> This portal is designed as an assistive community tool alongside the
+                                Social Welfare Dean's existing announcement workflow.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- =========================================================
+             VIEW 2: BROWSE ITEMS PAGE
+             ========================================================= -->
+        <section id="view-browse" class="view-section hidden">
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+                <div class="flex flex-wrap items-start justify-between gap-4 mb-5">
+                    <div>
+                        <h1 class="text-2xl sm:text-3xl font-bold text-indigo-950">Browse Lost &amp; Found Items</h1>
+                        <p class="text-sm text-slate-600 mt-1">
+                            Search campus listings or filter by report type, category, and current status.
+                        </p>
+                    </div>
+                    <button type="button" data-nav-btn="report" class="px-4 py-2.5 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white text-sm font-semibold">
+                        + Report an Item
+                    </button>
+                </div>
+
+                <div class="bg-indigo-50 border border-indigo-200 text-indigo-950 rounded-xl px-4 py-3 text-sm mb-5">
+                    <strong>Demonstration Notice:</strong> Entries marked
+                    <span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 mx-1">Sample Record</span>
+                    are realistic demonstration data, not real student reports. No real student names, phone numbers, or ID numbers are displayed.
+                </div>
+
+                <!-- Search & Filter Panel -->
+                <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm mb-6">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+                        <div class="lg:col-span-2 flex flex-col gap-1">
+                            <label for="searchInput" class="text-xs font-semibold text-slate-600">Search items</label>
+                            <input type="search" id="searchInput" placeholder="Search name, description, location, or ref..."
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900">
+                        </div>
+
+                        <div class="flex flex-col gap-1">
+                            <label for="filterType" class="text-xs font-semibold text-slate-600">Type</label>
+                            <select id="filterType" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-indigo-900">
+                                <option value="">All Types</option>
+                                <option value="lost">Lost</option>
+                                <option value="found">Found</option>
+                            </select>
+                        </div>
+
+                        <div class="flex flex-col gap-1">
+                            <label for="filterCategory" class="text-xs font-semibold text-slate-600">Category</label>
+                            <select id="filterCategory" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-indigo-900">
+                                <option value="">All Categories</option>
+                                <option value="Electronics">Electronics</option>
+                                <option value="Stationery & Books">Stationery &amp; Books</option>
+                                <option value="ID & Cards">ID &amp; Cards</option>
+                                <option value="Bottles & Containers">Bottles &amp; Containers</option>
+                                <option value="Accessories">Accessories</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+
+                        <div class="flex flex-col gap-1">
+                            <label for="filterStatus" class="text-xs font-semibold text-slate-600">Status</label>
+                            <select id="filterStatus" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-indigo-900">
+                                <option value="">All Statuses</option>
+                                <option value="Pending">Pending</option>
+                                <option value="Approved">Approved</option>
+                                <option value="Claim Submitted">Claim Submitted</option>
+                                <option value="Returned">Returned</option>
+                                <option value="Closed">Closed</option>
+                            </select>
+                        </div>
+
+                        <div class="flex flex-col gap-1">
+                            <label for="sortOrder" class="text-xs font-semibold text-slate-600">Sort</label>
+                            <select id="sortOrder" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:border-indigo-900">
+                                <option value="newest">Newest First</option>
+                                <option value="oldest">Oldest First</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center justify-between mt-3 pt-3 border-t border-slate-200">
+                        <span id="browseResultCount" class="text-sm text-slate-600">Loading items...</span>
+                        <button type="button" id="clearFiltersBtn" class="text-sm font-semibold text-indigo-900 hover:underline">Reset filters</button>
+                    </div>
+                </div>
+
+                <!-- Loading / Empty / Error States -->
+                <div id="browseStateBox" class="hidden bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center text-slate-600"></div>
+
+                <!-- Listings Grid -->
+                <div id="browseItemsGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+            </div>
+        </section>
+
+        <!-- =========================================================
+             VIEW 3: REPORT AN ITEM PAGE
+             ========================================================= -->
+        <section id="view-report" class="view-section hidden">
+            <div class="max-w-3xl mx-auto px-4 sm:px-6 py-8">
+                <div class="mb-5">
+                    <h1 class="text-2xl sm:text-3xl font-bold text-indigo-950">Report a Lost or Found Item</h1>
+                    <p class="text-sm text-slate-600 mt-1">
+                        Provide clear details to help match the item with its owner. Reports receive a unique tracking reference.
+                    </p>
+                </div>
+
+                <div class="bg-teal-50 border border-teal-200 text-teal-900 rounded-xl px-4 py-3 text-sm mb-5">
+                    <strong>Privacy Reminder:</strong> Please do <strong>not</strong> include sensitive personal information
+                    (such as full phone numbers, home addresses, or student ID numbers) in the public description.
+                </div>
+
+                <!-- Success Confirmation Card -->
+                <div id="reportSuccessCard" class="hidden bg-emerald-50 border border-emerald-300 rounded-xl p-6 mb-6" role="status">
+                    <h2 class="text-xl font-bold text-emerald-800 mb-1">Report Submitted Successfully</h2>
+                    <p class="text-sm text-emerald-900 mb-3">Your report has been saved to the SQLite database and added to the portal listings.</p>
+                    <div class="inline-flex items-center gap-3 bg-white border border-emerald-300 px-4 py-2.5 rounded-lg mb-3">
+                        <span class="text-sm text-slate-600">Report Reference:</span>
+                        <strong id="generatedRefCode" class="text-lg font-mono text-indigo-950">CF-2026-0000</strong>
+                    </div>
+                    <p class="text-xs text-slate-600 mb-4">
+                        Please keep this reference number for follow-up with the Social Welfare Dean's office.
+                    </p>
+                    <div class="flex flex-wrap gap-3">
+                        <button type="button" data-nav-btn="browse" class="px-4 py-2 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white text-sm font-semibold">View in Browse Items</button>
+                        <button type="button" id="submitAnotherBtn" class="px-4 py-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-indigo-900 text-sm font-semibold">Submit Another Report</button>
+                    </div>
+                </div>
+
+                <!-- Report Form -->
+                <form id="reportForm" class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm space-y-4" novalidate>
+                    <div id="reportFormError" class="hidden bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" role="alert"></div>
+
+                    <div>
+                        <label class="block text-sm font-semibold text-slate-800 mb-2">Report Type <span class="text-red-600">*</span></label>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label class="flex items-center gap-2.5 px-4 py-2.5 border border-slate-300 rounded-lg cursor-pointer bg-slate-50 hover:bg-indigo-50/50">
+                                <input type="radio" name="report_type" value="lost" checked class="accent-indigo-900">
+                                <span class="text-sm font-medium text-slate-800">Lost Item (I lost something)</span>
+                            </label>
+                            <label class="flex items-center gap-2.5 px-4 py-2.5 border border-slate-300 rounded-lg cursor-pointer bg-slate-50 hover:bg-indigo-50/50">
+                                <input type="radio" name="report_type" value="found" class="accent-indigo-900">
+                                <span class="text-sm font-medium text-slate-800">Found Item (I found something)</span>
+                            </label>
+                        </div>
+                        <span class="field-error text-xs text-red-600 block mt-1" id="err-report_type"></span>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="reportTitle" class="block text-sm font-semibold text-slate-800 mb-1">Item Name <span class="text-red-600">*</span></label>
+                            <input type="text" id="reportTitle" name="title" maxlength="100" placeholder="e.g., Black scientific calculator" required
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900">
+                            <span class="field-error text-xs text-red-600 block mt-1" id="err-title"></span>
+                        </div>
+
+                        <div>
+                            <label for="reportCategory" class="block text-sm font-semibold text-slate-800 mb-1">Category <span class="text-red-600">*</span></label>
+                            <select id="reportCategory" name="category" required
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900">
+                                <option value="">Select a category...</option>
+                                <option value="Electronics">Electronics</option>
+                                <option value="Stationery & Books">Stationery &amp; Books</option>
+                                <option value="ID & Cards">ID &amp; Cards</option>
+                                <option value="Bottles & Containers">Bottles &amp; Containers</option>
+                                <option value="Accessories">Accessories</option>
+                                <option value="Other">Other</option>
+                            </select>
+                            <span class="field-error text-xs text-red-600 block mt-1" id="err-category"></span>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="reportDate" class="block text-sm font-semibold text-slate-800 mb-1">Date Lost or Found <span class="text-red-600">*</span></label>
+                            <input type="date" id="reportDate" name="item_date" required
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900">
+                            <span class="field-error text-xs text-red-600 block mt-1" id="err-item_date"></span>
+                        </div>
+
+                        <div>
+                            <label for="reportLocation" class="block text-sm font-semibold text-slate-800 mb-1">Approximate Campus Location <span class="text-red-600">*</span></label>
+                            <input type="text" id="reportLocation" name="location" maxlength="120" placeholder="e.g., Near Main Library Entrance" required
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900">
+                            <span class="field-error text-xs text-red-600 block mt-1" id="err-location"></span>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="reportDescription" class="block text-sm font-semibold text-slate-800 mb-1">Public Description <span class="text-red-600">*</span></label>
+                        <textarea id="reportDescription" name="description" rows="3" maxlength="600" placeholder="Describe color, size, brand, or general appearance (visible to everyone)..." required
+                            class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900"></textarea>
+                        <span class="text-xs text-slate-500 block mt-1">Avoid revealing secret markings on found items so staff can verify real owners.</span>
+                        <span class="field-error text-xs text-red-600 block mt-1" id="err-description"></span>
+                    </div>
+
+                    <div>
+                        <label for="reportPrivateNotes" class="block text-sm font-semibold text-slate-800 mb-1">
+                            Private Identifying Characteristics <span class="text-xs font-normal text-slate-500">(Optional, hidden from public)</span>
+                        </label>
+                        <textarea id="reportPrivateNotes" name="private_notes" rows="2" maxlength="400" placeholder="e.g., Small sticker on the back, initials inside cover, or specific contents..."
+                            class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900"></textarea>
+                        <span class="text-xs text-slate-500 block mt-1">Only authorized staff can view this field to verify ownership claims.</span>
+                        <span class="field-error text-xs text-red-600 block mt-1" id="err-private_notes"></span>
+                    </div>
+
+                    <div>
+                        <label for="reportContact" class="block text-sm font-semibold text-slate-800 mb-1">
+                            Optional Contact Method <span class="text-xs font-normal text-slate-500">(Handled privately)</span>
+                        </label>
+                        <input type="text" id="reportContact" name="contact_info" maxlength="150" placeholder="e.g., College email or 'Left at Social Welfare Desk'"
+                            class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900">
+                        <span class="text-xs text-slate-500 block mt-1">Never displayed on public listings.</span>
+                        <span class="field-error text-xs text-red-600 block mt-1" id="err-contact_info"></span>
+                    </div>
+
+                    <div class="flex flex-wrap gap-3 pt-2">
+                        <button type="submit" id="reportSubmitBtn" class="px-5 py-2.5 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white text-sm font-semibold disabled:opacity-60">
+                            Submit Report
+                        </button>
+                        <button type="reset" id="reportResetBtn" class="px-5 py-2.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold">
+                            Clear Form
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </section>
+
+        <!-- =========================================================
+             VIEW 4: ADMIN DEMO DASHBOARD
+             ========================================================= -->
+        <section id="view-admin" class="view-section hidden">
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-8">
+                <div class="flex flex-wrap items-start justify-between gap-4 mb-6">
+                    <div>
+                        <span class="inline-block text-xs font-semibold px-3 py-1 rounded-full bg-indigo-50 text-indigo-900 mb-2">
+                            Staff Demonstration
+                        </span>
+                        <h1 class="text-2xl sm:text-3xl font-bold text-indigo-950">Admin Demo Dashboard</h1>
+                        <p class="text-sm text-slate-600 mt-1">
+                            Review reported items, update statuses, and verify student ownership claims.
+                        </p>
+                    </div>
+                    <div id="adminUserBar" class="hidden flex items-center gap-3">
+                        <span id="adminUserLabel" class="text-sm text-slate-600 font-medium"></span>
+                        <button type="button" id="adminLogoutBtn" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700">
+                            Sign Out
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Admin Login Card (unauthenticated) -->
+                <div id="adminLoginPanel" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <form id="adminLoginForm" class="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-6 shadow-sm space-y-4">
+                        <h2 class="text-xl font-bold text-indigo-950">Staff Sign In</h2>
+                        <p class="text-sm text-slate-600">Admin operations are protected by server-side Flask session authentication.</p>
+                        <div id="adminLoginError" class="hidden bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm" role="alert"></div>
+
+                        <div>
+                            <label for="adminUsername" class="block text-sm font-semibold text-slate-800 mb-1">Staff Username</label>
+                            <input type="text" id="adminUsername" name="username" autocomplete="username" required
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-indigo-900">
+                        </div>
+
+                        <div>
+                            <label for="adminPassword" class="block text-sm font-semibold text-slate-800 mb-1">Password</label>
+                            <input type="password" id="adminPassword" name="password" autocomplete="current-password" required
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-indigo-900">
+                        </div>
+
+                        <button type="submit" id="adminLoginBtn" class="px-5 py-2.5 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white text-sm font-semibold">
+                            Sign In to Dashboard
+                        </button>
+                    </form>
+
+                    <aside class="lg:col-span-5 bg-white border border-slate-200 border-l-4 border-l-teal-600 rounded-xl p-6 shadow-sm">
+                        <h3 class="font-bold text-indigo-950 mb-2">Demo Credentials (Academic Presentation)</h3>
+                        <p class="text-sm text-slate-600 mb-3">
+                            For live demonstration, a sample staff account is seeded in SQLite with a hashed password:
+                        </p>
+                        <div class="bg-slate-100 rounded-lg p-3 text-sm space-y-1 mb-3">
+                            <div><strong>Username:</strong> <code class="font-mono text-indigo-950">dean_staff</code></div>
+                            <div><strong>Password:</strong> <code class="font-mono text-indigo-950">campusfind-demo</code></div>
+                        </div>
+                        <button type="button" id="fillDemoCredsBtn" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-indigo-900 text-xs font-semibold mb-3">
+                            Fill Demo Credentials
+                        </button>
+                        <p class="text-xs text-slate-500">
+                            <strong>Security Note:</strong> In production, staff accounts would use college SSO or
+                            individually provisioned credentials over HTTPS—never shared demo passwords.
+                        </p>
+                    </aside>
+                </div>
+
+                <!-- Authenticated Admin Workspace -->
+                <div id="adminWorkspace" class="hidden space-y-6">
+                    <div id="adminSummaryStrip" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3"></div>
+
+                    <!-- Admin Filters -->
+                    <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                            <div>
+                                <label for="adminFilterType" class="block text-xs font-semibold text-slate-600 mb-1">Filter by Type</label>
+                                <select id="adminFilterType" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                                    <option value="">All Types</option>
+                                    <option value="lost">Lost</option>
+                                    <option value="found">Found</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="adminFilterStatus" class="block text-xs font-semibold text-slate-600 mb-1">Filter by Status</label>
+                                <select id="adminFilterStatus" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                                    <option value="">All Statuses</option>
+                                    <option value="Pending">Pending</option>
+                                    <option value="Approved">Approved</option>
+                                    <option value="Claim Submitted">Claim Submitted</option>
+                                    <option value="Returned">Returned</option>
+                                    <option value="Closed">Closed</option>
+                                </select>
+                            </div>
+                            <div class="sm:text-right">
+                                <button type="button" id="adminRefreshBtn" class="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-indigo-900">
+                                    Refresh Data
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Reported Items Table -->
+                    <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                        <h2 class="text-lg font-bold text-indigo-950 mb-3">Reported Items Queue</h2>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-left border-collapse text-sm">
+                                <thead>
+                                    <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                                        <th class="py-3 px-2.5">Reference</th>
+                                        <th class="py-3 px-2.5">Item</th>
+                                        <th class="py-3 px-2.5">Type</th>
+                                        <th class="py-3 px-2.5">Category</th>
+                                        <th class="py-3 px-2.5">Date</th>
+                                        <th class="py-3 px-2.5">Status</th>
+                                        <th class="py-3 px-2.5">Quick Actions &amp; Update</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="adminItemsTbody" class="divide-y divide-slate-200">
+                                    <tr><td colspan="7" class="py-4 text-slate-500">Loading reports...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Claim Review Section -->
+                    <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                        <div class="mb-4">
+                            <h2 class="text-lg font-bold text-indigo-950">Ownership Claim Review</h2>
+                            <p class="text-sm text-slate-600">
+                                Compare each student's private explanation against the item's hidden identifying notes before approving handover.
+                            </p>
+                        </div>
+                        <div id="adminClaimsList" class="space-y-4"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- =========================================================
+         ITEM DETAILS & CLAIM MODAL
+         ========================================================= -->
+    <div id="itemModal" class="hidden fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50" role="dialog" aria-modal="true" aria-labelledby="modalItemTitle">
+        <div class="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 relative shadow-2xl">
+            <button type="button" id="modalCloseBtn" aria-label="Close modal" class="absolute top-3.5 right-4 text-2xl leading-none text-slate-400 hover:text-slate-700">&times;</button>
+
+            <div id="modalBody">
+                <div class="flex flex-wrap gap-1.5 mb-2" id="modalBadges"></div>
+                <h2 id="modalItemTitle" class="text-xl font-bold text-indigo-950">Item Title</h2>
+                <p id="modalItemRef" class="text-xs font-mono text-slate-500 mb-4">Reference: CF-2026-0000</p>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-3 text-sm mb-4">
+                    <div><strong>Category:</strong> <span id="modalCategory">—</span></div>
+                    <div><strong>Date:</strong> <span id="modalDate">—</span></div>
+                    <div><strong>Location:</strong> <span id="modalLocation">—</span></div>
+                    <div><strong>Status:</strong> <span id="modalStatus">—</span></div>
+                </div>
+
+                <div class="mb-3">
+                    <h3 class="text-sm font-bold text-indigo-950 mb-1">Public Description</h3>
+                    <p id="modalDescription" class="text-sm text-slate-700">—</p>
+                </div>
+
+                <div class="text-xs text-slate-600 bg-slate-100 rounded-lg px-3 py-2">
+                    Private identifying details are hidden from public view to protect against fraudulent claims.
+                </div>
+
+                <!-- Claim Section (for Found items) -->
+                <div id="modalClaimSection" class="hidden mt-5 pt-5 border-t border-slate-200">
+                    <h3 class="text-base font-bold text-indigo-950 mb-1">Claim This Found Item</h3>
+                    <p class="text-sm text-slate-600 mb-3">
+                        Think this belongs to you? Provide private identifying details below.
+                        <strong>Authorized staff must verify ownership before an item is returned.</strong>
+                    </p>
+
+                    <div id="claimSuccessBox" class="hidden bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg p-3 text-sm mb-3" role="status">
+                        <strong>Pending Verification:</strong> Your claim (<span id="claimRefSpan" class="font-mono font-semibold"></span>) has been submitted.
+                        Staff will review your explanation and verify ownership before handover.
+                    </div>
+
+                    <form id="claimForm" class="space-y-3" novalidate>
+                        <div id="claimErrorBox" class="hidden bg-red-50 border border-red-200 text-red-700 rounded-lg p-3 text-sm" role="alert"></div>
+                        <div>
+                            <label for="claimExplanation" class="block text-sm font-semibold text-slate-800 mb-1">
+                                Private Explanation of Ownership / Identifying Characteristics <span class="text-red-600">*</span>
+                            </label>
+                            <textarea id="claimExplanation" rows="3" maxlength="800" required
+                                placeholder="Describe unique markings, stickers, contents, serial number, or where/when you misplaced it..."
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-indigo-900"></textarea>
+                        </div>
+                        <div>
+                            <label for="claimContact" class="block text-sm font-semibold text-slate-800 mb-1">
+                                Private Contact for Staff Follow-up <span class="text-xs font-normal text-slate-500">(Optional)</span>
+                            </label>
+                            <input type="text" id="claimContact" maxlength="150"
+                                placeholder="e.g., your college email (shared only with staff)"
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-indigo-900">
+                        </div>
+                        <button type="submit" id="claimSubmitBtn" class="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold">
+                            Submit Ownership Claim
+                        </button>
+                    </form>
+                </div>
+
+                <!-- Info for Lost items or Closed/Returned items -->
+                <div id="modalNonClaimNote" class="hidden mt-4 p-3 bg-indigo-50 text-indigo-950 rounded-lg text-sm"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-slate-200 py-6 mt-10">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <strong class="text-indigo-950">CampusFind</strong> &mdash; College Lost-and-Found Portal
+                <p class="text-xs text-slate-500 mt-1">
+                    Engineering College Community Project Prototype &bull; Designed to complement the Social Welfare Dean's announcements.
+                </p>
+            </div>
+            <div class="flex flex-wrap gap-4 text-sm text-slate-600">
+                <a href="#home" data-nav="home" class="hover:text-indigo-900 hover:underline">Home</a>
+                <a href="#browse" data-nav="browse" class="hover:text-indigo-900 hover:underline">Browse Items</a>
+                <a href="#report" data-nav="report" class="hover:text-indigo-900 hover:underline">Report an Item</a>
+                <a href="#admin" data-nav="admin" class="hover:text-indigo-900 hover:underline">Admin Demo</a>
+            </div>
+        </div>
+    </footer>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

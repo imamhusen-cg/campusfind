@@ -1,0 +1,9 @@
+/*
+ * styles.css - Minimal supplementary styles for CampusFind.
+ * Primary layout, colors, and responsive styling are provided by Tailwind CSS (CDN).
+ */
+
+/* Smooth scrolling for anchor/view transitions */
+html {
+    scroll-behavior: smooth;
+}
