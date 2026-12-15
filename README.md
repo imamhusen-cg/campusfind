@@ -2,84 +2,72 @@
 
 **Tagline:** *"Lost something? Let's bring it back."*
 
-CampusFind is a clean, responsive web portal prototype built for an engineering college community project. It is designed to complement the Social Welfare Dean's existing lost-and-found announcements with a centralized, searchable directory, privacy-aware reporting, and staff-verified ownership claims.
+CampusFind is a responsive full-stack College Lost-and-Found Portal designed to complement the Social Welfare Dean's announcements with **photo uploads**, **rule-based Smart Matching**, **privacy-first claim verification**, an interactive **campus location map**, and **recovery analytics**.
 
 ---
 
 ## Technology Stack
 
-- **HTML5** (`templates/index.html`) — Semantic page structure
-- **Tailwind CSS (via CDN)** — Utility-first styling and responsive layouts
-- **Vanilla JavaScript** (`static/js/app.js`) — Client-side navigation, filtering, validation, and Fetch API calls
-- **Python Flask** (`app.py`) — Backend routes, REST APIs, validation, and session authentication
-- **SQLite** (`db.py` / `campusfind.db`) — Persistent relational storage
-
-> **Tailwind CSS CDN Note:** For this quick academic prototype, Tailwind CSS is loaded from `https://cdn.tailwindcss.com`. **An internet connection is required** for Tailwind styling to load in the browser. For a production-ready deployment, replace the CDN script with a compiled, locally served Tailwind CSS build.
-
----
-
-## Project Structure
-
-```text
-lost and found app/
-├── app.py                  # Flask server, web route, and REST API endpoints
-├── db.py                   # SQLite schema initialization and sample data seeding
-├── requirements.txt        # Python dependencies (Flask, Werkzeug)
-├── README.md               # Setup, run instructions, and feature scope
-├── campusfind.db           # SQLite database (auto-created on first run)
-├── templates/
-│   └── index.html          # Main HTML5 portal interface
-└── static/
-    ├── css/
-    │   └── styles.css      # Responsive CSS3 stylesheet
-    └── js/
-        └── app.js          # Vanilla JavaScript frontend logic
-```
+- **HTML5** (`templates/index.html`)
+- **Tailwind CSS (via CDN)** — utility-first styling and responsive layouts *(requires internet connection; use a compiled Tailwind build for production)*
+- **Leaflet.js & OpenStreetMap (via CDN)** — interactive predefined campus location map
+- **Chart.js (via CDN)** — recovery analytics charts
+- **Vanilla JavaScript** (`static/js/app.js`)
+- **Python Flask** (`app.py`)
+- **SQLite** (`db.py` / `campusfind.db`)
 
 ---
 
-## Implemented Features vs. Future Work
+## How Photo Uploads & Image Serving Work
 
-### Implemented in This Prototype
-- **Home Landing Page:** Hero section, quick "Report Lost Item" / "Report Found Item" actions, live SQLite summary cards (Total, Lost, Found, Returned), recently reported items, 4-step How It Works guide, and an Academic Evaluation & UN SDG 12 section.
-- **Browse Items Page:** Responsive item cards with search (title, description, location, reference), filters (Lost/Found, Category, Status), and sorting (Newest/Oldest first). Initial seeded items are clearly marked as **Sample Record**.
-- **Report an Item Form:** Client-side and server-side validation, privacy reminder, hidden private identifying notes, duplicate-submission prevention, and unique reference generation (`CF-YYYY-NNNN`).
-- **Item Details & Claim Workflow:** Modal view showing public details only (never exposing hidden identifying notes). Allows submitting ownership claims on Found items with a pending-verification confirmation (`CLM-YYYY-NNNN`).
-- **Admin Demo Dashboard:** Protected by server-side Flask session authentication and hashed passwords (`werkzeug.security`) in SQLite. Allows staff to approve/close reports, update statuses, and review claims side-by-side against hidden item notes.
-
-### Planned / Future Work (Not Yet Implemented)
-- **College SSO / Institutional Email Login:** Replacing the seeded demo staff credentials (`dean_staff`) with university Single Sign-On or role-based staff accounts.
-- **Email / Push Notifications:** Automatically notifying students when a matching item is approved or a claim is verified.
-- **Image Uploads:** Allowing optional photo attachments with moderation and automatic EXIF metadata stripping.
-- **Automated Archiving:** Scheduling automatic closure of unclaimed reports after a semester.
-- **Live Usability & Recovery Study:** Measuring search time, report completion time, and recovery outcomes with student volunteers.
+1. **Frontend Validation & Preview:** In the Report an Item form, students can drag-and-drop or pick up to **3 images** (`JPG`, `JPEG`, `PNG`, `WebP`; max **5 MB** each). Previews, **Replace**, and **Remove** buttons are shown before submission.
+2. **Server-Side Validation:** `POST /api/items` re-validates file count, extension, size (5 MB), and **magic header bytes** (JPEG/PNG/WebP signatures) so disguised or oversized files are rejected.
+3. **Safe Storage:** Original filenames are never trusted. Each valid file is saved with a random UUID filename (`<32-hex>.<ext>`) inside the dedicated `uploads/` directory (or `/tmp/uploads` on Vercel), and the filename list is stored as JSON in SQLite (`items.image_paths`).
+4. **Safe Serving:** `GET /uploads/<filename>` validates the filename against a strict UUID regex and serves the image using `send_from_directory(..., as_attachment=False)` with `X-Content-Type-Options: nosniff`. Missing images fall back gracefully to an inline SVG placeholder.
 
 ---
 
-## How to Run Locally (Windows, VS Code & PowerShell)
+## Implemented Features vs. Simulated / Future Work
 
-1. Open the project folder in **VS Code**, then open the integrated **PowerShell** terminal (`Ctrl + ~`).
-2. Create and activate a Python virtual environment:
+### Implemented (Flask + SQLite)
+- **Photo Uploads:** Multi-image upload, previews, replace/remove, server-side validation, and safe image serving.
+- **Browse & Item Details:** Search, type/category/campus-zone/status filters, newest-first sorting, large image gallery modal.
+- **Smart Match Finder:** Explainable rule-based Python matching (`find_smart_matches` in `app.py`) comparing Lost reports against Found items using category, colour keywords, description overlap, campus zone, and 7-day date proximity.
+- **Privacy-First Claims:** Collects identifying characteristics, optional supporting info, and private contact method; hidden from public endpoints and reviewed by staff.
+- **Campus Map:** Leaflet.js + OpenStreetMap showing 6 predefined campus zones (no live student GPS collected) with click-to-filter item listings.
+- **Recovery Analytics:** Live SQLite counts, Lost vs. Found doughnut chart, Category bar chart, and Average Recovery Time computed from valid `returned_at` timestamps.
+- **Admin Demo Dashboard:** Protected by Flask session authentication (`dean_staff` / `campusfind-demo` hashed with `werkzeug.security`), showing photo thumbnails, status updates, and side-by-side claim verification.
+
+### Simulated / Future Work
+- **Sample Data & Demo Staff Account:** Initial 6 items and 1 claim are seeded as `Sample Record` entries; `dean_staff` is a local demo account rather than institutional SSO.
+- **Optional AI Image Similarity:** Currently uses explainable rule-based matching; optional vision/AI matching is left as future work.
+- **Notifications:** Email/SMS alerts to claimants are not yet connected.
+
+---
+
+## Exact PowerShell Commands to Run Locally (Windows + VS Code)
+
+1. Open the project folder in **VS Code** and open the integrated **PowerShell** terminal (`Ctrl + ~`).
+2. Create and activate the virtual environment (if not already created):
    ```powershell
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
    ```
-   *(If PowerShell blocks script execution, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` first, then activate again.)*
+   *(If PowerShell blocks script activation, run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` first, or use `.\.venv\Scripts\python.exe` directly.)*
 3. Install dependencies:
    ```powershell
    pip install -r requirements.txt
    ```
-4. Start the Flask application (this automatically initializes `campusfind.db` and seeds sample records):
+4. Initialize/reset the database (optional; `app.py` also initializes automatically on startup):
+   ```powershell
+   python db.py
+   ```
+5. Start the Flask server:
    ```powershell
    python app.py
    ```
-5. Open your browser and visit:
-   ```text
-   http://127.0.0.1:5000
-   ```
+6. Open `http://127.0.0.1:5000` in your browser.
 
-### Demo Staff Credentials (for Admin Demo Tab)
+### Demo Staff Credentials (Admin Demo Tab)
 - **Username:** `dean_staff`
 - **Password:** `campusfind-demo`
-
-*(Note: These are demonstration credentials for local academic presentation only.)*

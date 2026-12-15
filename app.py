@@ -1,24 +1,46 @@
 """
 app.py - Flask backend for CampusFind (College Lost-and-Found Portal).
 
-Provides:
+Features:
 - Main HTML portal route (/)
-- Public REST API endpoints for stats, browsing/searching items, submitting reports, and submitting claims
-- Session-authenticated Admin API endpoints for reviewing reports, updating statuses, and verifying claims
+- Secure multi-image upload (JPG, JPEG, PNG, WebP; max 5 MB each, max 3 per report)
+  and safe image-serving route (/uploads/<filename>)
+- Rule-based Smart Match Finder comparing Lost reports against Found reports
+- Predefined Campus Map locations & counts (/api/locations)
+- Recovery Analytics endpoint (/api/analytics)
+- Privacy-first Claims and Session-authenticated Admin Demo endpoints
 """
 
+import json
 import os
+import re
+import uuid
 from datetime import date, datetime, timedelta
 from functools import wraps
-from flask import Flask, jsonify, render_template, request, session
+from flask import (
+    Flask,
+    abort,
+    jsonify,
+    make_response,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+)
 from werkzeug.security import check_password_hash
 
-from db import get_db_connection, init_db
+from db import CAMPUS_LOCATIONS, UPLOAD_FOLDER, get_db_connection, init_db
 
 app = Flask(__name__)
 
-# Secret key for Flask session cookies (use environment variable in production; fallback for local demo)
+# Secret key for Flask session cookies (use environment variable in production)
 app.secret_key = os.environ.get("CAMPUSFIND_SECRET_KEY", "campusfind-local-demo-secret-key")
+
+# Upload limits
+MAX_IMAGES_PER_REPORT = 3
+MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB per image
+ALLOWED_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
+SAFE_FILENAME_REGEX = re.compile(r"^[a-f0-9]{32}\.(jpg|jpeg|png|webp)$")
 
 ALLOWED_CATEGORIES = {
     "Electronics",
@@ -39,8 +61,18 @@ ALLOWED_STATUSES = {
 
 ALLOWED_CLAIM_STATUSES = {"Pending Review", "Verified", "Rejected"}
 
+COLOUR_WORDS = {
+    "black", "blue", "red", "silver", "white", "grey", "gray", "green",
+    "yellow", "brown", "navy", "pink", "orange", "purple", "gold", "clear",
+}
 
-# Ensure the SQLite database and sample data exist when the app starts
+STOPWORDS = {
+    "the", "and", "for", "with", "near", "from", "this", "that", "have", "has",
+    "was", "were", "into", "onto", "outside", "inside", "around", "about",
+    "item", "lost", "found", "left", "small", "large", "medium",
+}
+
+# Ensure SQLite DB and upload folder exist on startup
 init_db()
 
 
@@ -56,12 +88,23 @@ def admin_required(view_func):
     return wrapped
 
 
+def parse_image_paths(raw_json):
+    """Safely parse JSON array of image filenames."""
+    try:
+        paths = json.loads(raw_json or "[]")
+        if isinstance(paths, list):
+            return [p for p in paths if isinstance(p, str)]
+    except (ValueError, TypeError):
+        pass
+    return []
+
+
 def serialize_public_item(row):
     """
     Convert a database row into a public-safe dictionary.
-    Intentionally excludes private_notes and contact_info to protect privacy
-    and prevent fraudulent claims.
+    Intentionally excludes private_notes and contact_info to protect privacy.
     """
+    filenames = parse_image_paths(row["image_paths"])
     return {
         "id": row["id"],
         "reference_code": row["reference_code"],
@@ -70,7 +113,9 @@ def serialize_public_item(row):
         "category": row["category"],
         "item_date": row["item_date"],
         "location": row["location"],
+        "location_zone": row["location_zone"],
         "description": row["description"],
+        "image_urls": [f"/uploads/{name}" for name in filenames],
         "status": row["status"],
         "is_sample": bool(row["is_sample"]),
         "created_at": row["created_at"],
@@ -78,7 +123,7 @@ def serialize_public_item(row):
 
 
 def generate_reference_code(conn, prefix, table_name, column_name):
-    """Generate a readable, unique reference code like CF-2026-0007 or CLM-2026-0002."""
+    """Generate a unique reference code like CF-2026-0007 or CLM-2026-0002."""
     year = datetime.now().year
     row = conn.execute(f"SELECT MAX(id) AS max_id FROM {table_name}").fetchone()
     next_num = (row["max_id"] or 0) + 1
@@ -92,13 +137,173 @@ def generate_reference_code(conn, prefix, table_name, column_name):
         next_num += 1
 
 
+def is_valid_image_bytes(header_bytes, ext):
+    """Verify file magic bytes match the claimed image extension."""
+    if ext in ("jpg", "jpeg"):
+        return header_bytes.startswith(b"\xff\xd8\xff")
+    if ext == "png":
+        return header_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext == "webp":
+        return len(header_bytes) >= 12 and header_bytes[:4] == b"RIFF" and header_bytes[8:12] == b"WEBP"
+    return False
+
+
+def save_uploaded_images(files):
+    """
+    Validate and save up to MAX_IMAGES_PER_REPORT uploaded image files.
+    Returns (saved_filenames, error_message).
+    """
+    valid_files = [f for f in files if f and f.filename]
+    if len(valid_files) > MAX_IMAGES_PER_REPORT:
+        return [], f"You can upload a maximum of {MAX_IMAGES_PER_REPORT} images per report."
+
+    saved_filenames = []
+    os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+    for file_obj in valid_files:
+        original_name = file_obj.filename or ""
+        if "." not in original_name:
+            return [], f"Unsupported file '{original_name}'. Allowed formats: JPG, JPEG, PNG, WebP."
+
+        ext = original_name.rsplit(".", 1)[1].lower()
+        if ext not in ALLOWED_IMAGE_EXTENSIONS:
+            return [], f"Unsupported format '.{ext}'. Allowed formats: JPG, JPEG, PNG, WebP."
+
+        # Read bytes to check size and magic header reliably
+        data = file_obj.read()
+        if len(data) == 0:
+            return [], f"File '{original_name}' is empty."
+        if len(data) > MAX_IMAGE_SIZE_BYTES:
+            return [], f"File '{original_name}' exceeds the 5 MB limit."
+        if not is_valid_image_bytes(data[:16], ext):
+            return [], f"File '{original_name}' does not appear to be a valid {ext.upper()} image."
+
+        safe_name = f"{uuid.uuid4().hex}.{ext}"
+        dest_path = os.path.join(UPLOAD_FOLDER, safe_name)
+        with open(dest_path, "wb") as out:
+            out.write(data)
+        saved_filenames.append(safe_name)
+
+    return saved_filenames, None
+
+
+def extract_tokens(text):
+    """Tokenize text into meaningful lowercase keywords."""
+    words = re.findall(r"[a-z0-9]{3,}", (text or "").lower())
+    return {w for w in words if w not in STOPWORDS}
+
+
+def find_smart_matches(conn, lost_item):
+    """
+    Explainable rule-based matching engine in Python.
+    Compares a Lost item against active Found items using category, keywords,
+    colour words, approximate location/zone, and date proximity.
+    """
+    found_rows = conn.execute(
+        """
+        SELECT * FROM items
+        WHERE report_type = 'found'
+          AND status NOT IN ('Returned', 'Closed')
+          AND id != ?
+        ORDER BY item_date DESC, id DESC
+        """,
+        (lost_item["id"],),
+    ).fetchall()
+
+    lost_text = f"{lost_item['title']} {lost_item['description']}"
+    lost_tokens = extract_tokens(lost_text)
+    lost_colours = lost_tokens & COLOUR_WORDS
+    lost_loc_tokens = extract_tokens(lost_item["location"])
+
+    try:
+        lost_date = date.fromisoformat(lost_item["item_date"])
+    except ValueError:
+        lost_date = None
+
+    matches = []
+    for found in found_rows:
+        score = 0
+        reasons = []
+
+        # 1. Category match
+        if found["category"] == lost_item["category"]:
+            score += 35
+            reasons.append("Same category")
+
+        # 2. Colour match
+        found_text = f"{found['title']} {found['description']}"
+        found_tokens = extract_tokens(found_text)
+        shared_colours = sorted(lost_colours & found_tokens)
+        if shared_colours:
+            score += 15
+            reasons.append(f"similar colour ({', '.join(shared_colours)})")
+
+        # 3. Description / title keyword overlap (excluding colours already counted)
+        shared_keywords = sorted((lost_tokens & found_tokens) - COLOUR_WORDS)
+        if shared_keywords:
+            kw_points = min(30, len(shared_keywords) * 10)
+            score += kw_points
+            reasons.append(f"matching keywords ({', '.join(shared_keywords[:3])})")
+
+        # 4. Location zone or location keyword match
+        found_loc_tokens = extract_tokens(found["location"])
+        if found["location_zone"] == lost_item["location_zone"]:
+            score += 15
+            reasons.append(f"nearby location ({found['location_zone']})")
+        elif lost_loc_tokens & found_loc_tokens:
+            score += 10
+            reasons.append("similar location description")
+
+        # 5. Date proximity (within 7 days)
+        if lost_date:
+            try:
+                found_date = date.fromisoformat(found["item_date"])
+                day_diff = abs((found_date - lost_date).days)
+                if day_diff <= 7:
+                    score += 10
+                    reasons.append("reported within 7 days")
+            except ValueError:
+                pass
+
+        if score >= 35:
+            item_dict = serialize_public_item(found)
+            item_dict["match_score"] = min(score, 100)
+            # Format readable reason sentence
+            if len(reasons) > 1:
+                reason_text = ", ".join(reasons[:-1]) + " and " + reasons[-1]
+            else:
+                reason_text = reasons[0] if reasons else "Partial detail match"
+            item_dict["match_reason"] = reason_text[0].upper() + reason_text[1:] + "."
+            matches.append(item_dict)
+
+    matches.sort(key=lambda m: m["match_score"], reverse=True)
+    return matches[:5]
+
+
 # ---------------------------------------------------------------------------
-# Web Page Route
+# Web Page & Safe Image Serving Routes
 # ---------------------------------------------------------------------------
 @app.route("/")
 def index():
     """Serve the main CampusFind web application."""
     return render_template("index.html")
+
+
+@app.route("/uploads/<filename>")
+def serve_uploaded_image(filename):
+    """
+    Safely serve uploaded item images from UPLOAD_FOLDER.
+    Validates strict UUID filename format and sets nosniff header.
+    """
+    if not SAFE_FILENAME_REGEX.match(filename):
+        abort(404)
+    file_path = os.path.join(UPLOAD_FOLDER, filename)
+    if not os.path.isfile(file_path):
+        abort(404)
+
+    response = make_response(send_from_directory(UPLOAD_FOLDER, filename, as_attachment=False))
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -110,15 +315,9 @@ def get_stats():
     conn = get_db_connection()
     try:
         total = conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
-        lost = conn.execute(
-            "SELECT COUNT(*) FROM items WHERE report_type = 'lost'"
-        ).fetchone()[0]
-        found = conn.execute(
-            "SELECT COUNT(*) FROM items WHERE report_type = 'found'"
-        ).fetchone()[0]
-        returned = conn.execute(
-            "SELECT COUNT(*) FROM items WHERE status = 'Returned'"
-        ).fetchone()[0]
+        lost = conn.execute("SELECT COUNT(*) FROM items WHERE report_type = 'lost'").fetchone()[0]
+        found = conn.execute("SELECT COUNT(*) FROM items WHERE report_type = 'found'").fetchone()[0]
+        returned = conn.execute("SELECT COUNT(*) FROM items WHERE status = 'Returned'").fetchone()[0]
         return jsonify(
             {
                 "total_reports": total,
@@ -131,16 +330,116 @@ def get_stats():
         conn.close()
 
 
+@app.route("/api/locations", methods=["GET"])
+def get_campus_locations():
+    """Return predefined campus locations and active Lost/Found counts per zone."""
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT location_zone, report_type, COUNT(*) AS cnt
+            FROM items
+            WHERE status NOT IN ('Closed')
+            GROUP BY location_zone, report_type
+            """
+        ).fetchall()
+
+        counts = {zone: {"lost": 0, "found": 0} for zone in CAMPUS_LOCATIONS}
+        for r in rows:
+            zone = r["location_zone"]
+            if zone in counts and r["report_type"] in ("lost", "found"):
+                counts[zone][r["report_type"]] = r["cnt"]
+
+        result = []
+        for zone_key, coords in CAMPUS_LOCATIONS.items():
+            result.append(
+                {
+                    "zone": zone_key,
+                    "label": coords["label"],
+                    "lat": coords["lat"],
+                    "lng": coords["lng"],
+                    "lost_count": counts[zone_key]["lost"],
+                    "found_count": counts[zone_key]["found"],
+                }
+            )
+        return jsonify({"locations": result})
+    finally:
+        conn.close()
+
+
+@app.route("/api/analytics", methods=["GET"])
+def get_analytics():
+    """Return recovery analytics from SQLite without inventing statistics."""
+    conn = get_db_connection()
+    try:
+        total_reports = conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+        lost_items = conn.execute("SELECT COUNT(*) FROM items WHERE report_type = 'lost'").fetchone()[0]
+        found_items = conn.execute("SELECT COUNT(*) FROM items WHERE report_type = 'found'").fetchone()[0]
+        returned_items = conn.execute("SELECT COUNT(*) FROM items WHERE status = 'Returned'").fetchone()[0]
+        pending_claims = conn.execute("SELECT COUNT(*) FROM claims WHERE status = 'Pending Review'").fetchone()[0]
+        sample_records = conn.execute("SELECT COUNT(*) FROM items WHERE is_sample = 1").fetchone()[0]
+
+        cat_rows = conn.execute(
+            "SELECT category, COUNT(*) AS cnt FROM items GROUP BY category ORDER BY cnt DESC"
+        ).fetchall()
+        categories = {r["category"]: r["cnt"] for r in cat_rows}
+
+        status_rows = conn.execute(
+            "SELECT status, COUNT(*) AS cnt FROM items GROUP BY status"
+        ).fetchall()
+        statuses = {r["status"]: r["cnt"] for r in status_rows}
+
+        # Calculate average recovery time in hours only when valid timestamps exist
+        returned_rows = conn.execute(
+            "SELECT created_at, returned_at FROM items WHERE status = 'Returned' AND returned_at IS NOT NULL"
+        ).fetchall()
+        durations_hours = []
+        for r in returned_rows:
+            try:
+                created_dt = datetime.fromisoformat(r["created_at"])
+                returned_dt = datetime.fromisoformat(r["returned_at"])
+                diff_hours = (returned_dt - created_dt).total_seconds() / 3600.0
+                if diff_hours >= 0:
+                    durations_hours.append(diff_hours)
+            except ValueError:
+                continue
+
+        avg_recovery_hours = (
+            round(sum(durations_hours) / len(durations_hours), 1)
+            if durations_hours
+            else None
+        )
+
+        return jsonify(
+            {
+                "total_reports": total_reports,
+                "lost_items": lost_items,
+                "found_items": found_items,
+                "returned_items": returned_items,
+                "pending_claims": pending_claims,
+                "sample_records": sample_records,
+                "user_records": total_reports - sample_records,
+                "categories": categories,
+                "statuses": statuses,
+                "avg_recovery_hours": avg_recovery_hours,
+                "returned_with_timestamps": len(durations_hours),
+            }
+        )
+    finally:
+        conn.close()
+
+
 @app.route("/api/items", methods=["GET"])
 def list_items():
     """
     List and filter public item reports.
-    Query params: q, type, category, status, sort (newest|oldest), limit
+    Query params: q, type, category, status, zone, sort (newest|oldest), limit
     """
     search_q = (request.args.get("q") or "").strip()
     report_type = (request.args.get("type") or "").strip().lower()
     category = (request.args.get("category") or "").strip()
     status = (request.args.get("status") or "").strip()
+    zone = (request.args.get("zone") or "").strip()
     sort_order = (request.args.get("sort") or "newest").strip().lower()
     limit_param = request.args.get("limit", type=int)
 
@@ -150,9 +449,9 @@ def list_items():
     if search_q:
         like_term = f"%{search_q}%"
         clauses.append(
-            "(title LIKE ? OR description LIKE ? OR location LIKE ? OR reference_code LIKE ?)"
+            "(title LIKE ? OR description LIKE ? OR location LIKE ? OR location_zone LIKE ? OR reference_code LIKE ?)"
         )
-        params.extend([like_term, like_term, like_term, like_term])
+        params.extend([like_term, like_term, like_term, like_term, like_term])
 
     if report_type in ("lost", "found"):
         clauses.append("report_type = ?")
@@ -165,6 +464,10 @@ def list_items():
     if status and status in ALLOWED_STATUSES:
         clauses.append("status = ?")
         params.append(status)
+
+    if zone and (zone in CAMPUS_LOCATIONS or zone == "Other Campus Area"):
+        clauses.append("location_zone = ?")
+        params.append(zone)
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     order_sql = "ORDER BY item_date ASC, id ASC" if sort_order == "oldest" else "ORDER BY item_date DESC, id DESC"
@@ -200,15 +503,41 @@ def get_item_detail(item_id):
         conn.close()
 
 
+@app.route("/api/items/<int:item_id>/matches", methods=["GET"])
+def get_item_matches(item_id):
+    """Return rule-based Smart Match suggestions for a Lost item."""
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            return jsonify({"error": "Item not found."}), 404
+        if row["report_type"] != "lost":
+            return jsonify({"matches": []})
+
+        matches = find_smart_matches(conn, row)
+        return jsonify({"matches": matches})
+    finally:
+        conn.close()
+
+
 @app.route("/api/items", methods=["POST"])
 def create_item():
-    """Validate and store a new Lost or Found item report."""
-    payload = request.get_json(silent=True) or {}
+    """
+    Validate and store a new Lost or Found item report.
+    Supports multipart/form-data (with up to 3 image uploads) or application/json.
+    """
+    if request.content_type and "multipart/form-data" in request.content_type:
+        payload = request.form
+        uploaded_files = request.files.getlist("images")
+    else:
+        payload = request.get_json(silent=True) or {}
+        uploaded_files = []
 
     report_type = (payload.get("report_type") or "").strip().lower()
     title = (payload.get("title") or "").strip()
     category = (payload.get("category") or "").strip()
     item_date = (payload.get("item_date") or "").strip()
+    location_zone = (payload.get("location_zone") or "").strip()
     location = (payload.get("location") or "").strip()
     description = (payload.get("description") or "").strip()
     private_notes = (payload.get("private_notes") or "").strip()
@@ -231,6 +560,13 @@ def create_item():
                 errors["item_date"] = "Date cannot be in the future."
         except ValueError:
             errors["item_date"] = "Please enter a valid date (YYYY-MM-DD)."
+
+    valid_zones = set(CAMPUS_LOCATIONS.keys()) | {"Other Campus Area"}
+    if not location_zone:
+        location_zone = "Main Academic Block"
+    elif location_zone not in valid_zones:
+        errors["location_zone"] = "Please select a valid campus location zone."
+
     if len(location) < 3 or len(location) > 120:
         errors["location"] = "Approximate location must be between 3 and 120 characters."
     if len(description) < 10 or len(description) > 600:
@@ -242,6 +578,11 @@ def create_item():
 
     if errors:
         return jsonify({"error": "Validation failed.", "fields": errors}), 400
+
+    # Validate & save uploaded images if any
+    saved_filenames, img_error = save_uploaded_images(uploaded_files)
+    if img_error:
+        return jsonify({"error": img_error, "fields": {"images": img_error}}), 400
 
     conn = get_db_connection()
     try:
@@ -257,6 +598,12 @@ def create_item():
             (report_type, title, item_date, location, two_mins_ago),
         ).fetchone()
         if duplicate:
+            # Clean up newly saved images on duplicate rejection
+            for fn in saved_filenames:
+                try:
+                    os.remove(os.path.join(UPLOAD_FOLDER, fn))
+                except OSError:
+                    pass
             return (
                 jsonify(
                     {
@@ -273,9 +620,9 @@ def create_item():
             """
             INSERT INTO items (
                 reference_code, report_type, title, category, item_date,
-                location, description, private_notes, contact_info,
-                status, is_sample, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 0, ?)
+                location, location_zone, description, private_notes, contact_info,
+                image_paths, status, is_sample, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 0, ?)
             """,
             (
                 reference_code,
@@ -284,9 +631,11 @@ def create_item():
                 category,
                 item_date,
                 location,
+                location_zone,
                 description,
                 private_notes,
                 contact_info,
+                json.dumps(saved_filenames),
                 created_at,
             ),
         )
@@ -295,11 +644,15 @@ def create_item():
             "SELECT * FROM items WHERE id = ?", (cursor.lastrowid,)
         ).fetchone()
 
+        # Run Smart Match Finder if this is a Lost item
+        smart_matches = find_smart_matches(conn, new_row) if report_type == "lost" else []
+
         return (
             jsonify(
                 {
                     "message": "Report submitted successfully.",
                     "item": serialize_public_item(new_row),
+                    "matches": smart_matches,
                 }
             ),
             201,
@@ -313,6 +666,7 @@ def submit_claim(item_id):
     """Allow a student to submit a private ownership claim for a Found item."""
     payload = request.get_json(silent=True) or {}
     ownership_explanation = (payload.get("ownership_explanation") or "").strip()
+    supporting_info = (payload.get("supporting_info") or "").strip()
     claimant_contact = (payload.get("claimant_contact") or "").strip()
 
     if len(ownership_explanation) < 12 or len(ownership_explanation) > 800:
@@ -324,6 +678,8 @@ def submit_claim(item_id):
             ),
             400,
         )
+    if len(supporting_info) > 500:
+        return jsonify({"error": "Supporting information must be 500 characters or fewer."}), 400
     if len(claimant_contact) > 150:
         return jsonify({"error": "Contact information must be 150 characters or fewer."}), 400
 
@@ -347,13 +703,19 @@ def submit_claim(item_id):
             """
             INSERT INTO claims (
                 item_id, claim_reference, ownership_explanation,
-                claimant_contact, status, created_at
-            ) VALUES (?, ?, ?, ?, 'Pending Review', ?)
+                supporting_info, claimant_contact, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, 'Pending Review', ?)
             """,
-            (item_id, claim_reference, ownership_explanation, claimant_contact, created_at),
+            (
+                item_id,
+                claim_reference,
+                ownership_explanation,
+                supporting_info,
+                claimant_contact,
+                created_at,
+            ),
         )
 
-        # Update item status to Claim Submitted if it was Pending or Approved
         if item["status"] in ("Pending", "Approved"):
             conn.execute(
                 "UPDATE items SET status = 'Claim Submitted' WHERE id = ?", (item_id,)
@@ -436,9 +798,10 @@ def admin_logout():
 @app.route("/api/admin/items", methods=["GET"])
 @admin_required
 def admin_list_items():
-    """Return all items including private notes & contact info for authorized staff."""
+    """Return all items including private notes, contact info, and image URLs for staff."""
     status_filter = (request.args.get("status") or "").strip()
     type_filter = (request.args.get("type") or "").strip().lower()
+    search_q = (request.args.get("q") or "").strip()
 
     clauses = []
     params = []
@@ -448,6 +811,10 @@ def admin_list_items():
     if type_filter in ("lost", "found"):
         clauses.append("report_type = ?")
         params.append(type_filter)
+    if search_q:
+        like_term = f"%{search_q}%"
+        clauses.append("(title LIKE ? OR reference_code LIKE ? OR location LIKE ?)")
+        params.extend([like_term, like_term, like_term])
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
@@ -456,9 +823,12 @@ def admin_list_items():
         rows = conn.execute(
             f"SELECT * FROM items {where_sql} ORDER BY id DESC", params
         ).fetchall()
-        items = [dict(r) for r in rows]
-        for item in items:
+        items = []
+        for r in rows:
+            item = dict(r)
             item["is_sample"] = bool(item["is_sample"])
+            item["image_urls"] = [f"/uploads/{name}" for name in parse_image_paths(r["image_paths"])]
+            items.append(item)
         return jsonify({"items": items})
     finally:
         conn.close()
@@ -467,7 +837,7 @@ def admin_list_items():
 @app.route("/api/admin/items/<int:item_id>/status", methods=["PATCH"])
 @admin_required
 def admin_update_item_status(item_id):
-    """Update an item's workflow status (Pending, Approved, Claim Submitted, Returned, Closed)."""
+    """Update an item's workflow status and record returned_at when marked Returned."""
     payload = request.get_json(silent=True) or {}
     new_status = (payload.get("status") or "").strip()
 
@@ -476,13 +846,21 @@ def admin_update_item_status(item_id):
 
     conn = get_db_connection()
     try:
-        existing = conn.execute("SELECT id FROM items WHERE id = ?", (item_id,)).fetchone()
+        existing = conn.execute("SELECT id, returned_at FROM items WHERE id = ?", (item_id,)).fetchone()
         if not existing:
             return jsonify({"error": "Item not found."}), 404
 
-        conn.execute(
-            "UPDATE items SET status = ? WHERE id = ?", (new_status, item_id)
-        )
+        if new_status == "Returned":
+            returned_ts = existing["returned_at"] or datetime.now().isoformat()
+            conn.execute(
+                "UPDATE items SET status = ?, returned_at = ? WHERE id = ?",
+                (new_status, returned_ts, item_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE items SET status = ? WHERE id = ?", (new_status, item_id)
+            )
+
         conn.commit()
         return jsonify({"message": f"Status updated to {new_status}.", "status": new_status})
     finally:
@@ -502,6 +880,7 @@ def admin_list_claims():
                 c.item_id,
                 c.claim_reference,
                 c.ownership_explanation,
+                c.supporting_info,
                 c.claimant_contact,
                 c.status AS claim_status,
                 c.created_at,
@@ -542,10 +921,10 @@ def admin_review_claim(claim_id):
 
         if new_claim_status == "Verified" and mark_returned:
             conn.execute(
-                "UPDATE items SET status = 'Returned' WHERE id = ?", (claim["item_id"],)
+                "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ?",
+                (datetime.now().isoformat(), claim["item_id"]),
             )
         elif new_claim_status == "Rejected":
-            # If no other pending/verified claims remain, revert item to Approved
             other_active = conn.execute(
                 """
                 SELECT COUNT(*) FROM claims
