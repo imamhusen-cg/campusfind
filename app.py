@@ -2,13 +2,15 @@
 app.py - Flask backend for CampusFind (College Lost-and-Found Portal).
 
 Features:
-- Main HTML portal route (/)
 - Secure multi-image upload (JPG, JPEG, PNG, WebP; max 5 MB each, max 3 per report)
-  and safe image-serving route (/uploads/<filename>)
 - Rule-based Smart Match Finder comparing Lost reports against Found reports
 - Predefined Campus Map locations & counts (/api/locations)
 - Recovery Analytics endpoint (/api/analytics)
-- Privacy-first Claims and Session-authenticated Admin Demo endpoints
+- Privacy-first Contact Owner & Finder Communication System:
+  - Student session authentication (with clearly labelled classroom demo accounts)
+  - Scenario A: Finder contacts Lost-item owner privately + in-app notification + replies
+  - Scenario B: Claimant submits Found-item claim + admin notification + approval coordination
+- Session-authenticated Admin Demo endpoints
 """
 
 import json
@@ -27,7 +29,7 @@ from flask import (
     send_from_directory,
     session,
 )
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from db import CAMPUS_LOCATIONS, UPLOAD_FOLDER, get_db_connection, init_db
 
@@ -72,6 +74,11 @@ STOPWORDS = {
     "item", "lost", "found", "left", "small", "large", "medium",
 }
 
+COLLECTION_DESK_TEXT = (
+    "Recommended collection location: College Lost-and-Found Desk / "
+    "Social Welfare Dean's Office (subject to college approval)."
+)
+
 # Ensure SQLite DB and upload folder exist on startup
 init_db()
 
@@ -83,6 +90,18 @@ def admin_required(view_func):
     def wrapped(*args, **kwargs):
         if not session.get("admin_id"):
             return jsonify({"error": "Authentication required. Please sign in as staff."}), 401
+        return view_func(*args, **kwargs)
+
+    return wrapped
+
+
+def user_required(view_func):
+    """Decorator to protect student/user messaging and inbox endpoints."""
+
+    @wraps(view_func)
+    def wrapped(*args, **kwargs):
+        if not session.get("user_id"):
+            return jsonify({"error": "Please sign in as a student to send or view private messages."}), 401
         return view_func(*args, **kwargs)
 
     return wrapped
@@ -102,7 +121,7 @@ def parse_image_paths(raw_json):
 def serialize_public_item(row):
     """
     Convert a database row into a public-safe dictionary.
-    Intentionally excludes private_notes and contact_info to protect privacy.
+    Intentionally excludes private_notes, contact_info, and personal user info.
     """
     filenames = parse_image_paths(row["image_paths"])
     return {
@@ -117,6 +136,7 @@ def serialize_public_item(row):
         "description": row["description"],
         "image_urls": [f"/uploads/{name}" for name in filenames],
         "status": row["status"],
+        "has_owner_account": bool(row["reporter_user_id"]),
         "is_sample": bool(row["is_sample"]),
         "created_at": row["created_at"],
     }
@@ -149,10 +169,7 @@ def is_valid_image_bytes(header_bytes, ext):
 
 
 def save_uploaded_images(files):
-    """
-    Validate and save up to MAX_IMAGES_PER_REPORT uploaded image files.
-    Returns (saved_filenames, error_message).
-    """
+    """Validate and save up to MAX_IMAGES_PER_REPORT uploaded image files."""
     valid_files = [f for f in files if f and f.filename]
     if len(valid_files) > MAX_IMAGES_PER_REPORT:
         return [], f"You can upload a maximum of {MAX_IMAGES_PER_REPORT} images per report."
@@ -169,7 +186,6 @@ def save_uploaded_images(files):
         if ext not in ALLOWED_IMAGE_EXTENSIONS:
             return [], f"Unsupported format '.{ext}'. Allowed formats: JPG, JPEG, PNG, WebP."
 
-        # Read bytes to check size and magic header reliably
         data = file_obj.read()
         if len(data) == 0:
             return [], f"File '{original_name}' is empty."
@@ -194,11 +210,7 @@ def extract_tokens(text):
 
 
 def find_smart_matches(conn, lost_item):
-    """
-    Explainable rule-based matching engine in Python.
-    Compares a Lost item against active Found items using category, keywords,
-    colour words, approximate location/zone, and date proximity.
-    """
+    """Explainable rule-based matching engine in Python."""
     found_rows = conn.execute(
         """
         SELECT * FROM items
@@ -225,12 +237,10 @@ def find_smart_matches(conn, lost_item):
         score = 0
         reasons = []
 
-        # 1. Category match
         if found["category"] == lost_item["category"]:
             score += 35
             reasons.append("Same category")
 
-        # 2. Colour match
         found_text = f"{found['title']} {found['description']}"
         found_tokens = extract_tokens(found_text)
         shared_colours = sorted(lost_colours & found_tokens)
@@ -238,14 +248,12 @@ def find_smart_matches(conn, lost_item):
             score += 15
             reasons.append(f"similar colour ({', '.join(shared_colours)})")
 
-        # 3. Description / title keyword overlap (excluding colours already counted)
         shared_keywords = sorted((lost_tokens & found_tokens) - COLOUR_WORDS)
         if shared_keywords:
             kw_points = min(30, len(shared_keywords) * 10)
             score += kw_points
             reasons.append(f"matching keywords ({', '.join(shared_keywords[:3])})")
 
-        # 4. Location zone or location keyword match
         found_loc_tokens = extract_tokens(found["location"])
         if found["location_zone"] == lost_item["location_zone"]:
             score += 15
@@ -254,12 +262,10 @@ def find_smart_matches(conn, lost_item):
             score += 10
             reasons.append("similar location description")
 
-        # 5. Date proximity (within 7 days)
         if lost_date:
             try:
                 found_date = date.fromisoformat(found["item_date"])
-                day_diff = abs((found_date - lost_date).days)
-                if day_diff <= 7:
+                if abs((found_date - lost_date).days) <= 7:
                     score += 10
                     reasons.append("reported within 7 days")
             except ValueError:
@@ -268,7 +274,6 @@ def find_smart_matches(conn, lost_item):
         if score >= 35:
             item_dict = serialize_public_item(found)
             item_dict["match_score"] = min(score, 100)
-            # Format readable reason sentence
             if len(reasons) > 1:
                 reason_text = ", ".join(reasons[:-1]) + " and " + reasons[-1]
             else:
@@ -291,10 +296,7 @@ def index():
 
 @app.route("/uploads/<filename>")
 def serve_uploaded_image(filename):
-    """
-    Safely serve uploaded item images from UPLOAD_FOLDER.
-    Validates strict UUID filename format and sets nosniff header.
-    """
+    """Safely serve uploaded item images from UPLOAD_FOLDER."""
     if not SAFE_FILENAME_REGEX.match(filename):
         abort(404)
     file_path = os.path.join(UPLOAD_FOLDER, filename)
@@ -304,6 +306,135 @@ def serve_uploaded_image(filename):
     response = make_response(send_from_directory(UPLOAD_FOLDER, filename, as_attachment=False))
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+# ---------------------------------------------------------------------------
+# Student Authentication (Classroom Demo & Session Auth)
+# ---------------------------------------------------------------------------
+@app.route("/api/auth/session", methods=["GET"])
+def student_session_status():
+    """Return current student login status and unread inbox count."""
+    uid = session.get("user_id")
+    if not uid:
+        return jsonify({"authenticated": False, "unread_count": 0})
+
+    conn = get_db_connection()
+    try:
+        unread_msgs = conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE recipient_user_id = ? AND is_read = 0",
+            (uid,),
+        ).fetchone()[0]
+        unread_notifs = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
+            (uid,),
+        ).fetchone()[0]
+        return jsonify(
+            {
+                "authenticated": True,
+                "id": uid,
+                "username": session.get("user_username"),
+                "display_name": session.get("user_name"),
+                "is_demo": bool(session.get("user_is_demo", True)),
+                "unread_count": unread_msgs + unread_notifs,
+            }
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def student_login():
+    """Authenticate a student user using hashed password verification."""
+    payload = request.get_json(silent=True) or {}
+    username = (payload.get("username") or "").strip()
+    password = payload.get("password") or ""
+
+    if not username or not password:
+        return jsonify({"error": "Username and password are required."}), 400
+
+    conn = get_db_connection()
+    try:
+        user = conn.execute(
+            "SELECT * FROM users WHERE username = ?", (username,)
+        ).fetchone()
+        if not user or not check_password_hash(user["password_hash"], password):
+            return jsonify({"error": "Invalid student username or password."}), 401
+
+        session["user_id"] = user["id"]
+        session["user_username"] = user["username"]
+        session["user_name"] = user["display_name"]
+        session["user_is_demo"] = bool(user["is_demo"])
+
+        return jsonify(
+            {
+                "authenticated": True,
+                "id": user["id"],
+                "username": user["username"],
+                "display_name": user["display_name"],
+                "is_demo": bool(user["is_demo"]),
+            }
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/register", methods=["POST"])
+def student_register():
+    """Register a new student account for private inbox & claim tracking."""
+    payload = request.get_json(silent=True) or {}
+    username = (payload.get("username") or "").strip().lower()
+    display_name = (payload.get("display_name") or "").strip()
+    password = payload.get("password") or ""
+
+    if not re.match(r"^[a-z0-9_]{3,24}$", username):
+        return jsonify({"error": "Username must be 3-24 lowercase letters, numbers, or underscores."}), 400
+    if len(display_name) < 2 or len(display_name) > 50:
+        return jsonify({"error": "Display name must be 2-50 characters."}), 400
+    if len(password) < 6:
+        return jsonify({"error": "Password must be at least 6 characters."}), 400
+
+    conn = get_db_connection()
+    try:
+        exists = conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone()
+        if exists:
+            return jsonify({"error": "That username is already taken."}), 409
+
+        cursor = conn.execute(
+            """
+            INSERT INTO users (username, password_hash, display_name, is_demo, created_at)
+            VALUES (?, ?, ?, 0, ?)
+            """,
+            (username, generate_password_hash(password), display_name, datetime.now().isoformat()),
+        )
+        conn.commit()
+        uid = cursor.lastrowid
+        session["user_id"] = uid
+        session["user_username"] = username
+        session["user_name"] = display_name
+        session["user_is_demo"] = False
+
+        return (
+            jsonify(
+                {
+                    "authenticated": True,
+                    "id": uid,
+                    "username": username,
+                    "display_name": display_name,
+                    "is_demo": False,
+                }
+            ),
+            201,
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def student_logout():
+    """Sign out the current student user."""
+    for key in ("user_id", "user_username", "user_name", "user_is_demo"):
+        session.pop(key, None)
+    return jsonify({"authenticated": False})
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +520,6 @@ def get_analytics():
         ).fetchall()
         statuses = {r["status"]: r["cnt"] for r in status_rows}
 
-        # Calculate average recovery time in hours only when valid timestamps exist
         returned_rows = conn.execute(
             "SELECT created_at, returned_at FROM items WHERE status = 'Returned' AND returned_at IS NOT NULL"
         ).fetchall()
@@ -431,10 +561,7 @@ def get_analytics():
 
 @app.route("/api/items", methods=["GET"])
 def list_items():
-    """
-    List and filter public item reports.
-    Query params: q, type, category, status, zone, sort (newest|oldest), limit
-    """
+    """List and filter public item reports."""
     search_q = (request.args.get("q") or "").strip()
     report_type = (request.args.get("type") or "").strip().lower()
     category = (request.args.get("category") or "").strip()
@@ -522,10 +649,7 @@ def get_item_matches(item_id):
 
 @app.route("/api/items", methods=["POST"])
 def create_item():
-    """
-    Validate and store a new Lost or Found item report.
-    Supports multipart/form-data (with up to 3 image uploads) or application/json.
-    """
+    """Validate and store a new Lost or Found item report."""
     if request.content_type and "multipart/form-data" in request.content_type:
         payload = request.form
         uploaded_files = request.files.getlist("images")
@@ -579,14 +703,12 @@ def create_item():
     if errors:
         return jsonify({"error": "Validation failed.", "fields": errors}), 400
 
-    # Validate & save uploaded images if any
     saved_filenames, img_error = save_uploaded_images(uploaded_files)
     if img_error:
         return jsonify({"error": img_error, "fields": {"images": img_error}}), 400
 
     conn = get_db_connection()
     try:
-        # Prevent accidental duplicate submissions within 2 minutes
         two_mins_ago = (datetime.now() - timedelta(minutes=2)).isoformat()
         duplicate = conn.execute(
             """
@@ -598,7 +720,6 @@ def create_item():
             (report_type, title, item_date, location, two_mins_ago),
         ).fetchone()
         if duplicate:
-            # Clean up newly saved images on duplicate rejection
             for fn in saved_filenames:
                 try:
                     os.remove(os.path.join(UPLOAD_FOLDER, fn))
@@ -615,14 +736,15 @@ def create_item():
 
         reference_code = generate_reference_code(conn, "CF", "items", "reference_code")
         created_at = datetime.now().isoformat()
+        reporter_user_id = session.get("user_id")
 
         cursor = conn.execute(
             """
             INSERT INTO items (
                 reference_code, report_type, title, category, item_date,
                 location, location_zone, description, private_notes, contact_info,
-                image_paths, status, is_sample, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 0, ?)
+                image_paths, status, reporter_user_id, is_sample, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, 0, ?)
             """,
             (
                 reference_code,
@@ -636,6 +758,7 @@ def create_item():
                 private_notes,
                 contact_info,
                 json.dumps(saved_filenames),
+                reporter_user_id,
                 created_at,
             ),
         )
@@ -644,7 +767,6 @@ def create_item():
             "SELECT * FROM items WHERE id = ?", (cursor.lastrowid,)
         ).fetchone()
 
-        # Run Smart Match Finder if this is a Lost item
         smart_matches = find_smart_matches(conn, new_row) if report_type == "lost" else []
 
         return (
@@ -661,6 +783,99 @@ def create_item():
         conn.close()
 
 
+# ---------------------------------------------------------------------------
+# Scenario A: Finder Contacts Lost-Item Owner Privately
+# ---------------------------------------------------------------------------
+@app.route("/api/items/<int:item_id>/found-message", methods=["POST"])
+@user_required
+def send_found_item_message(item_id):
+    """
+    Scenario A: A student who found a lost item sends a private message
+    explaining where and when they found it. Delivered to the owner's Inbox
+    with an in-app notification.
+    """
+    payload = request.get_json(silent=True) or {}
+    body = (payload.get("body") or "").strip()
+
+    if len(body) < 10 or len(body) > 800:
+        return (
+            jsonify(
+                {
+                    "error": "Please write at least 10 characters explaining where and when you found the item."
+                }
+            ),
+            400,
+        )
+
+    sender_id = session.get("user_id")
+    sender_name = session.get("user_name") or "A student"
+
+    conn = get_db_connection()
+    try:
+        item = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        if not item:
+            return jsonify({"error": "Item not found."}), 404
+        if item["report_type"] != "lost":
+            return jsonify({"error": "Found-item notices can only be sent for Lost item listings."}), 400
+        if item["status"] in ("Returned", "Closed"):
+            return jsonify({"error": f"This item is already marked as {item['status']}."}), 400
+
+        recipient_id = item["reporter_user_id"]
+        if not recipient_id:
+            return (
+                jsonify(
+                    {
+                        "error": "This report was submitted without a student account. Please hand the item in at the Social Welfare Dean's Office."
+                    }
+                ),
+                400,
+            )
+        if recipient_id == sender_id:
+            return jsonify({"error": "You cannot send a found-item message to your own report."}), 400
+
+        now_iso = datetime.now().isoformat()
+        conn.execute(
+            """
+            INSERT INTO messages (
+                item_id, sender_user_id, recipient_user_id, message_type, body, is_read, created_at
+            ) VALUES (?, ?, ?, 'found_notice', ?, 0, ?)
+            """,
+            (item_id, sender_id, recipient_id, body, now_iso),
+        )
+
+        # Create in-app notification for the item's owner
+        conn.execute(
+            """
+            INSERT INTO notifications (
+                user_id, for_admin, item_id, title, message, is_read, created_at
+            ) VALUES (?, 0, ?, ?, ?, 0, ?)
+            """,
+            (
+                recipient_id,
+                item_id,
+                f"Someone may have found your {item['title']}",
+                f"{sender_name} sent a private message on {item['reference_code']}. Open your Inbox to reply and coordinate collection.",
+                now_iso,
+            ),
+        )
+
+        conn.commit()
+        return (
+            jsonify(
+                {
+                    "message": "Your private message has been delivered to the owner's Inbox.",
+                    "collection_note": COLLECTION_DESK_TEXT,
+                }
+            ),
+            201,
+        )
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Scenario B: Claimant Submits Claim for Found Item (Notifies Admin)
+# ---------------------------------------------------------------------------
 @app.route("/api/items/<int:item_id>/claims", methods=["POST"])
 def submit_claim(item_id):
     """Allow a student to submit a private ownership claim for a Found item."""
@@ -683,6 +898,8 @@ def submit_claim(item_id):
     if len(claimant_contact) > 150:
         return jsonify({"error": "Contact information must be 150 characters or fewer."}), 400
 
+    claimant_user_id = session.get("user_id")
+
     conn = get_db_connection()
     try:
         item = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
@@ -697,22 +914,23 @@ def submit_claim(item_id):
             )
 
         claim_reference = generate_reference_code(conn, "CLM", "claims", "claim_reference")
-        created_at = datetime.now().isoformat()
+        now_iso = datetime.now().isoformat()
 
         conn.execute(
             """
             INSERT INTO claims (
-                item_id, claim_reference, ownership_explanation,
+                item_id, claim_reference, claimant_user_id, ownership_explanation,
                 supporting_info, claimant_contact, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, 'Pending Review', ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, 'Pending Review', ?)
             """,
             (
                 item_id,
                 claim_reference,
+                claimant_user_id,
                 ownership_explanation,
                 supporting_info,
                 claimant_contact,
-                created_at,
+                now_iso,
             ),
         )
 
@@ -721,16 +939,233 @@ def submit_claim(item_id):
                 "UPDATE items SET status = 'Claim Submitted' WHERE id = ?", (item_id,)
             )
 
+        # Notify administrator of the new claim request
+        conn.execute(
+            """
+            INSERT INTO notifications (
+                user_id, for_admin, item_id, title, message, is_read, created_at
+            ) VALUES (NULL, 1, ?, ?, ?, 0, ?)
+            """,
+            (
+                item_id,
+                f"New Claim: {claim_reference}",
+                f"A ownership claim ({claim_reference}) was submitted for {item['reference_code']} ({item['title']}).",
+                now_iso,
+            ),
+        )
+
         conn.commit()
         return (
             jsonify(
                 {
-                    "message": "Claim submitted and pending staff verification.",
+                    "message": "Claim submitted and administrator notified for verification.",
                     "claim_reference": claim_reference,
+                    "collection_note": COLLECTION_DESK_TEXT,
                 }
             ),
             201,
         )
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Private Student Inbox, Replies & Notifications (Authorized Users Only)
+# ---------------------------------------------------------------------------
+@app.route("/api/inbox", methods=["GET"])
+@user_required
+def get_user_inbox():
+    """
+    Return ONLY the authenticated user's own notifications, message threads, and claims.
+    Enforces server-side authorization so users cannot see other students' messages.
+    """
+    uid = session.get("user_id")
+    conn = get_db_connection()
+    try:
+        notifs = conn.execute(
+            """
+            SELECT id, item_id, title, message, is_read, created_at
+            FROM notifications
+            WHERE user_id = ?
+            ORDER BY id DESC
+            LIMIT 30
+            """,
+            (uid,),
+        ).fetchall()
+
+        msg_rows = conn.execute(
+            """
+            SELECT
+                m.id,
+                m.item_id,
+                m.sender_user_id,
+                m.recipient_user_id,
+                m.message_type,
+                m.body,
+                m.is_read,
+                m.created_at,
+                i.reference_code AS item_reference,
+                i.title AS item_title,
+                i.status AS item_status,
+                i.report_type AS item_type,
+                su.display_name AS sender_name,
+                ru.display_name AS recipient_name
+            FROM messages m
+            JOIN items i ON m.item_id = i.id
+            JOIN users su ON m.sender_user_id = su.id
+            JOIN users ru ON m.recipient_user_id = ru.id
+            WHERE m.sender_user_id = ? OR m.recipient_user_id = ?
+            ORDER BY m.id ASC
+            """,
+            (uid, uid),
+        ).fetchall()
+
+        # Group messages into conversation threads by (item_id, other_user_id)
+        threads_map = {}
+        for r in msg_rows:
+            other_id = r["recipient_user_id"] if r["sender_user_id"] == uid else r["sender_user_id"]
+            other_name = r["recipient_name"] if r["sender_user_id"] == uid else r["sender_name"]
+            thread_key = f"{r['item_id']}:{other_id}"
+
+            if thread_key not in threads_map:
+                threads_map[thread_key] = {
+                    "item_id": r["item_id"],
+                    "item_reference": r["item_reference"],
+                    "item_title": r["item_title"],
+                    "item_status": r["item_status"],
+                    "item_type": r["item_type"],
+                    "other_user_id": other_id,
+                    "other_user_name": other_name,
+                    "messages": [],
+                }
+
+            threads_map[thread_key]["messages"].append(
+                {
+                    "id": r["id"],
+                    "is_mine": r["sender_user_id"] == uid,
+                    "sender_name": r["sender_name"],
+                    "message_type": r["message_type"],
+                    "body": r["body"],
+                    "is_read": bool(r["is_read"]),
+                    "created_at": r["created_at"],
+                }
+            )
+
+        threads = list(threads_map.values())
+        threads.reverse()  # Newest threads first
+
+        claim_rows = conn.execute(
+            """
+            SELECT
+                c.claim_reference,
+                c.status AS claim_status,
+                c.created_at,
+                i.id AS item_id,
+                i.reference_code AS item_reference,
+                i.title AS item_title,
+                i.status AS item_status
+            FROM claims c
+            JOIN items i ON c.item_id = i.id
+            WHERE c.claimant_user_id = ?
+            ORDER BY c.id DESC
+            """,
+            (uid,),
+        ).fetchall()
+
+        return jsonify(
+            {
+                "notifications": [dict(n) for n in notifs],
+                "threads": threads,
+                "my_claims": [dict(c) for c in claim_rows],
+                "collection_note": COLLECTION_DESK_TEXT,
+            }
+        )
+    finally:
+        conn.close()
+
+
+@app.route("/api/messages/reply", methods=["POST"])
+@user_required
+def reply_to_thread():
+    """Allow an authorized participant in an item thread to send a private reply."""
+    payload = request.get_json(silent=True) or {}
+    item_id = payload.get("item_id")
+    recipient_user_id = payload.get("recipient_user_id")
+    body = (payload.get("body") or "").strip()
+
+    if not item_id or not recipient_user_id:
+        return jsonify({"error": "Missing item or recipient reference."}), 400
+    if len(body) < 2 or len(body) > 800:
+        return jsonify({"error": "Reply must be between 2 and 800 characters."}), 400
+
+    uid = session.get("user_id")
+    sender_name = session.get("user_name") or "Student"
+    if uid == recipient_user_id:
+        return jsonify({"error": "Cannot reply to yourself."}), 400
+
+    conn = get_db_connection()
+    try:
+        item = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        if not item:
+            return jsonify({"error": "Item not found."}), 404
+
+        # Server-side authorization: user must already be part of a thread on this item
+        existing_participant = conn.execute(
+            """
+            SELECT 1 FROM messages
+            WHERE item_id = ?
+              AND ((sender_user_id = ? AND recipient_user_id = ?)
+                OR (sender_user_id = ? AND recipient_user_id = ?))
+            LIMIT 1
+            """,
+            (item_id, uid, recipient_user_id, recipient_user_id, uid),
+        ).fetchone()
+
+        if not existing_participant:
+            return jsonify({"error": "You are not authorized to message in this conversation."}), 403
+
+        now_iso = datetime.now().isoformat()
+        conn.execute(
+            """
+            INSERT INTO messages (
+                item_id, sender_user_id, recipient_user_id, message_type, body, is_read, created_at
+            ) VALUES (?, ?, ?, 'reply', ?, 0, ?)
+            """,
+            (item_id, uid, recipient_user_id, body, now_iso),
+        )
+
+        conn.execute(
+            """
+            INSERT INTO notifications (
+                user_id, for_admin, item_id, title, message, is_read, created_at
+            ) VALUES (?, 0, ?, ?, ?, 0, ?)
+            """,
+            (
+                recipient_user_id,
+                item_id,
+                f"New reply on {item['reference_code']}",
+                f"{sender_name} replied regarding '{item['title']}'.",
+                now_iso,
+            ),
+        )
+
+        conn.commit()
+        return jsonify({"message": "Reply sent."}), 201
+    finally:
+        conn.close()
+
+
+@app.route("/api/inbox/read", methods=["POST"])
+@user_required
+def mark_inbox_read():
+    """Mark all notifications and received messages for the current user as read."""
+    uid = session.get("user_id")
+    conn = get_db_connection()
+    try:
+        conn.execute("UPDATE notifications SET is_read = 1 WHERE user_id = ?", (uid,))
+        conn.execute("UPDATE messages SET is_read = 1 WHERE recipient_user_id = ?", (uid,))
+        conn.commit()
+        return jsonify({"ok": True})
     finally:
         conn.close()
 
@@ -790,9 +1225,43 @@ def admin_login():
 
 @app.route("/api/admin/logout", methods=["POST"])
 def admin_logout():
-    """Clear the admin session."""
-    session.clear()
+    """Clear the admin session keys."""
+    for key in ("admin_id", "admin_username", "admin_name", "admin_role"):
+        session.pop(key, None)
     return jsonify({"authenticated": False, "message": "Signed out."})
+
+
+@app.route("/api/admin/notifications", methods=["GET"])
+@admin_required
+def admin_list_notifications():
+    """Return admin notifications (e.g., new claim submissions)."""
+    conn = get_db_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, item_id, title, message, is_read, created_at
+            FROM notifications
+            WHERE for_admin = 1
+            ORDER BY id DESC
+            LIMIT 25
+            """
+        ).fetchall()
+        return jsonify({"notifications": [dict(r) for r in rows]})
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/notifications/read", methods=["POST"])
+@admin_required
+def admin_mark_notifications_read():
+    """Mark all admin notifications as read."""
+    conn = get_db_connection()
+    try:
+        conn.execute("UPDATE notifications SET is_read = 1 WHERE for_admin = 1")
+        conn.commit()
+        return jsonify({"ok": True})
+    finally:
+        conn.close()
 
 
 @app.route("/api/admin/items", methods=["GET"])
@@ -879,6 +1348,7 @@ def admin_list_claims():
                 c.id,
                 c.item_id,
                 c.claim_reference,
+                c.claimant_user_id,
                 c.ownership_explanation,
                 c.supporting_info,
                 c.claimant_contact,
@@ -901,7 +1371,7 @@ def admin_list_claims():
 @app.route("/api/admin/claims/<int:claim_id>", methods=["PATCH"])
 @admin_required
 def admin_review_claim(claim_id):
-    """Review a claim (Verified or Rejected) and optionally mark the item Returned."""
+    """Review a claim (Verified or Rejected), notify claimant, and enable collection coordination."""
     payload = request.get_json(silent=True) or {}
     new_claim_status = (payload.get("status") or "").strip()
     mark_returned = bool(payload.get("mark_returned", False))
@@ -915,15 +1385,50 @@ def admin_review_claim(claim_id):
         if not claim:
             return jsonify({"error": "Claim not found."}), 404
 
+        item = conn.execute("SELECT * FROM items WHERE id = ?", (claim["item_id"],)).fetchone()
+        now_iso = datetime.now().isoformat()
+
         conn.execute(
             "UPDATE claims SET status = ? WHERE id = ?", (new_claim_status, claim_id)
         )
 
-        if new_claim_status == "Verified" and mark_returned:
-            conn.execute(
-                "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ?",
-                (datetime.now().isoformat(), claim["item_id"]),
-            )
+        if new_claim_status == "Verified":
+            if mark_returned:
+                conn.execute(
+                    "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ?",
+                    (now_iso, claim["item_id"]),
+                )
+            if claim["claimant_user_id"]:
+                conn.execute(
+                    """
+                    INSERT INTO notifications (
+                        user_id, for_admin, item_id, title, message, is_read, created_at
+                    ) VALUES (?, 0, ?, ?, ?, 0, ?)
+                    """,
+                    (
+                        claim["claimant_user_id"],
+                        claim["item_id"],
+                        f"Claim Approved: {claim['claim_reference']}",
+                        f"Your ownership claim for {item['reference_code']} ({item['title']}) was approved! {COLLECTION_DESK_TEXT}",
+                        now_iso,
+                    ),
+                )
+                # Open a coordination thread between finder and claimant if both have user accounts
+                if item and item["reporter_user_id"] and item["reporter_user_id"] != claim["claimant_user_id"]:
+                    conn.execute(
+                        """
+                        INSERT INTO messages (
+                            item_id, sender_user_id, recipient_user_id, message_type, body, is_read, created_at
+                        ) VALUES (?, ?, ?, 'collection_coord', ?, 0, ?)
+                        """,
+                        (
+                            item["id"],
+                            item["reporter_user_id"],
+                            claim["claimant_user_id"],
+                            f"Staff verified claim {claim['claim_reference']}. You can use this thread to coordinate handover at the College Lost-and-Found Desk / Social Welfare Dean's Office (subject to college approval).",
+                            now_iso,
+                        ),
+                    )
         elif new_claim_status == "Rejected":
             other_active = conn.execute(
                 """
@@ -939,6 +1444,21 @@ def admin_review_claim(claim_id):
                     WHERE id = ? AND status = 'Claim Submitted'
                     """,
                     (claim["item_id"],),
+                )
+            if claim["claimant_user_id"]:
+                conn.execute(
+                    """
+                    INSERT INTO notifications (
+                        user_id, for_admin, item_id, title, message, is_read, created_at
+                    ) VALUES (?, 0, ?, ?, ?, 0, ?)
+                    """,
+                    (
+                        claim["claimant_user_id"],
+                        claim["item_id"],
+                        f"Claim Update: {claim['claim_reference']}",
+                        f"Your claim for {item['reference_code']} ({item['title']}) could not be verified by staff.",
+                        now_iso,
+                    ),
                 )
 
         conn.commit()

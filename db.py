@@ -1,11 +1,13 @@
 """
 db.py - SQLite database setup, connection helper, and sample data seeding for CampusFind.
 
-Includes support for:
-- Multiple uploaded image paths per item (stored as JSON array of safe filenames)
-- Predefined campus location zones for the Leaflet map
-- Returned timestamps for recovery analytics
-- Privacy-first claims with supporting information
+Tables:
+- users: Student/user accounts (hashed passwords) for authenticated private messaging & claims
+- items: Lost and found item reports (with optional reporter_user_id)
+- claims: Privacy-first ownership claims (linked to items and optional claimant_user_id)
+- messages: Private owner-finder communication linked to items, sender, and recipient
+- notifications: In-app notifications for students and administrators
+- admins: Staff/administrator accounts (hashed passwords)
 """
 
 import json
@@ -49,7 +51,21 @@ def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # 1. Items / Reports table
+    # 1. Student / User accounts table (hashed passwords)
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            is_demo INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+
+    # 2. Items / Reports table
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS items (
@@ -67,32 +83,74 @@ def init_db():
             image_paths TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'Pending'
                 CHECK(status IN ('Pending', 'Approved', 'Claim Submitted', 'Returned', 'Closed')),
+            reporter_user_id INTEGER DEFAULT NULL,
             is_sample INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
-            returned_at TEXT DEFAULT NULL
+            returned_at TEXT DEFAULT NULL,
+            FOREIGN KEY (reporter_user_id) REFERENCES users (id) ON DELETE SET NULL
         );
         """
     )
 
-    # 2. Ownership Claims table (private to staff)
+    # 3. Ownership Claims table (private to staff and claimant)
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS claims (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_id INTEGER NOT NULL,
             claim_reference TEXT UNIQUE NOT NULL,
+            claimant_user_id INTEGER DEFAULT NULL,
             ownership_explanation TEXT NOT NULL,
             supporting_info TEXT DEFAULT '',
             claimant_contact TEXT DEFAULT '',
             status TEXT NOT NULL DEFAULT 'Pending Review'
                 CHECK(status IN ('Pending Review', 'Verified', 'Rejected')),
             created_at TEXT NOT NULL,
+            FOREIGN KEY (item_id) REFERENCES items (id) ON DELETE CASCADE,
+            FOREIGN KEY (claimant_user_id) REFERENCES users (id) ON DELETE SET NULL
+        );
+        """
+    )
+
+    # 4. Private Messages table (Owner <-> Finder communication)
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id INTEGER NOT NULL,
+            sender_user_id INTEGER NOT NULL,
+            recipient_user_id INTEGER NOT NULL,
+            message_type TEXT NOT NULL DEFAULT 'reply'
+                CHECK(message_type IN ('found_notice', 'reply', 'collection_coord')),
+            body TEXT NOT NULL,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (item_id) REFERENCES items (id) ON DELETE CASCADE,
+            FOREIGN KEY (sender_user_id) REFERENCES users (id) ON DELETE CASCADE,
+            FOREIGN KEY (recipient_user_id) REFERENCES users (id) ON DELETE CASCADE
+        );
+        """
+    )
+
+    # 5. In-App Notifications table (for students and administrators)
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER DEFAULT NULL,
+            for_admin INTEGER NOT NULL DEFAULT 0,
+            item_id INTEGER DEFAULT NULL,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
             FOREIGN KEY (item_id) REFERENCES items (id) ON DELETE CASCADE
         );
         """
     )
 
-    # 3. Admin / Staff accounts table (passwords stored as secure hashes)
+    # 6. Admin / Staff accounts table
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS admins (
@@ -104,6 +162,35 @@ def init_db():
         );
         """
     )
+
+    now = datetime.now()
+
+    # Seed two clearly labelled Demo Student accounts for classroom demonstration
+    demo_users = [
+        ("student_a", "demo123", "Aarav (Demo Student A)"),
+        ("student_b", "demo123", "Priya (Demo Student B)"),
+    ]
+    for uname, pwd, dname in demo_users:
+        existing_u = cursor.execute(
+            "SELECT id FROM users WHERE username = ?", (uname,)
+        ).fetchone()
+        if not existing_u:
+            cursor.execute(
+                """
+                INSERT INTO users (username, password_hash, display_name, is_demo, created_at)
+                VALUES (?, ?, ?, 1, ?)
+                """,
+                (uname, generate_password_hash(pwd), dname, now.isoformat()),
+            )
+
+    student_a = cursor.execute(
+        "SELECT id FROM users WHERE username = 'student_a'"
+    ).fetchone()
+    student_b = cursor.execute(
+        "SELECT id FROM users WHERE username = 'student_b'"
+    ).fetchone()
+    student_a_id = student_a["id"] if student_a else None
+    student_b_id = student_b["id"] if student_b else None
 
     # Seed default demo admin account if none exists
     existing_admin = cursor.execute(
@@ -126,7 +213,6 @@ def init_db():
     # Seed realistic demonstration items only if the items table is empty
     item_count = cursor.execute("SELECT COUNT(*) FROM items").fetchone()[0]
     if item_count == 0:
-        now = datetime.now()
         today = now.date()
         sample_items = [
             {
@@ -142,6 +228,7 @@ def init_db():
                 "contact_info": "Held at Social Welfare Desk (Sample)",
                 "image_paths": json.dumps([]),
                 "status": "Approved",
+                "reporter_user_id": student_b_id,
                 "is_sample": 1,
                 "created_at": (now - timedelta(days=1, hours=3)).isoformat(),
                 "returned_at": None,
@@ -159,6 +246,7 @@ def init_db():
                 "contact_info": "Private contact omitted in sample",
                 "image_paths": json.dumps([]),
                 "status": "Approved",
+                "reporter_user_id": student_a_id,
                 "is_sample": 1,
                 "created_at": (now - timedelta(days=2, hours=2)).isoformat(),
                 "returned_at": None,
@@ -176,6 +264,7 @@ def init_db():
                 "contact_info": "Held at Department Office (Sample)",
                 "image_paths": json.dumps([]),
                 "status": "Claim Submitted",
+                "reporter_user_id": student_b_id,
                 "is_sample": 1,
                 "created_at": (now - timedelta(days=2, hours=5)).isoformat(),
                 "returned_at": None,
@@ -193,6 +282,7 @@ def init_db():
                 "contact_info": "Private contact omitted in sample",
                 "image_paths": json.dumps([]),
                 "status": "Approved",
+                "reporter_user_id": student_a_id,
                 "is_sample": 1,
                 "created_at": (now - timedelta(days=3, hours=1)).isoformat(),
                 "returned_at": None,
@@ -210,6 +300,7 @@ def init_db():
                 "contact_info": "Held at Computer Lab 2 Desk (Sample)",
                 "image_paths": json.dumps([]),
                 "status": "Returned",
+                "reporter_user_id": student_b_id,
                 "is_sample": 1,
                 "created_at": (now - timedelta(days=4, hours=8)).isoformat(),
                 "returned_at": (now - timedelta(days=3, hours=14)).isoformat(),
@@ -227,6 +318,7 @@ def init_db():
                 "contact_info": "Held at Security Desk (Sample)",
                 "image_paths": json.dumps([]),
                 "status": "Pending",
+                "reporter_user_id": student_b_id,
                 "is_sample": 1,
                 "created_at": (now - timedelta(days=5)).isoformat(),
                 "returned_at": None,
@@ -239,8 +331,8 @@ def init_db():
                 INSERT INTO items (
                     reference_code, report_type, title, category, item_date,
                     location, location_zone, description, private_notes, contact_info,
-                    image_paths, status, is_sample, created_at, returned_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    image_paths, status, reporter_user_id, is_sample, created_at, returned_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item["reference_code"],
@@ -255,6 +347,7 @@ def init_db():
                     item["contact_info"],
                     item["image_paths"],
                     item["status"],
+                    item["reporter_user_id"],
                     item["is_sample"],
                     item["created_at"],
                     item["returned_at"],
@@ -268,17 +361,31 @@ def init_db():
             cursor.execute(
                 """
                 INSERT INTO claims (
-                    item_id, claim_reference, ownership_explanation,
+                    item_id, claim_reference, claimant_user_id, ownership_explanation,
                     supporting_info, claimant_contact, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     notebook_row["id"],
                     "CLM-2026-0001",
+                    student_a_id,
                     "Sample claim: It has 'Digital Logic Design' written in red ink on the first page and a Karnaugh map on page 3.",
                     "Attended the 9:00 AM DLD lecture in B-204.",
                     "sample.student@college.edu (Sample)",
                     "Pending Review",
+                    (now - timedelta(days=1)).isoformat(),
+                ),
+            )
+            cursor.execute(
+                """
+                INSERT INTO notifications (
+                    user_id, for_admin, item_id, title, message, is_read, created_at
+                ) VALUES (NULL, 1, ?, ?, ?, 0, ?)
+                """,
+                (
+                    notebook_row["id"],
+                    "New Claim Submitted (Sample)",
+                    "Claim CLM-2026-0001 was submitted for CF-2026-0003 (Spiral-bound engineering notebook).",
                     (now - timedelta(days=1)).isoformat(),
                 ),
             )

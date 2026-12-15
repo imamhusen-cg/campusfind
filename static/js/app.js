@@ -27,6 +27,8 @@
         searchTimer: null,
         adminSearchTimer: null,
         adminAuthenticated: false,
+        studentAuthenticated: false,
+        studentUser: null,
         selectedFiles: [], // Array of File objects for Report form
         replaceIndex: null,
         leafletMap: null,
@@ -109,7 +111,7 @@
     // Navigation & View Switching
     // -----------------------------------------------------------------------
     function navigateTo(viewName, options = {}) {
-        const validViews = ["home", "browse", "map", "report", "analytics", "admin"];
+        const validViews = ["home", "browse", "map", "report", "analytics", "inbox", "admin"];
         const target = validViews.includes(viewName) ? viewName : "home";
         state.currentView = target;
 
@@ -147,6 +149,8 @@
             prepareReportForm(options.reportType);
         } else if (target === "analytics") {
             loadAnalyticsView();
+        } else if (target === "inbox") {
+            loadInboxView();
         } else if (target === "admin") {
             checkAdminSession();
         }
@@ -858,6 +862,12 @@
         $("#claimSuccessBox").classList.add("hidden");
         $("#claimErrorBox").classList.add("hidden");
         $("#modalClaimSection").classList.add("hidden");
+        $("#modalFoundContactSection").classList.add("hidden");
+        $("#foundMessageForm").reset();
+        $("#foundMessageForm").classList.add("hidden");
+        $("#foundAuthPrompt").classList.add("hidden");
+        $("#foundMsgSuccessBox").classList.add("hidden");
+        $("#foundMsgErrorBox").classList.add("hidden");
         $("#modalNonClaimNote").classList.add("hidden");
         $("#modalMatchesSection").classList.add("hidden");
 
@@ -896,19 +906,17 @@
 
             const canClaim =
                 item.report_type === "found" && !["Returned", "Closed"].includes(item.status);
+            const canContactOwner =
+                item.report_type === "lost" && !["Returned", "Closed"].includes(item.status);
 
             if (canClaim) {
                 $("#modalClaimSection").classList.remove("hidden");
-            } else if (item.report_type === "lost") {
-                $("#modalNonClaimNote").classList.remove("hidden");
-                $("#modalNonClaimNote").innerHTML = `
-                    <strong>Did you find this item?</strong> Please submit a <em>Found Item</em> report or bring it
-                    to the Social Welfare Dean's office and mention reference <strong>${escapeHtml(item.reference_code)}</strong>.
-                `;
+            } else if (canContactOwner) {
+                $("#modalFoundContactSection").classList.remove("hidden");
             } else {
                 $("#modalNonClaimNote").classList.remove("hidden");
                 $("#modalNonClaimNote").innerHTML = `
-                    This item is currently marked as <strong>${escapeHtml(item.status)}</strong> and is no longer accepting new claims.
+                    This item is currently marked as <strong>${escapeHtml(item.status)}</strong> and is no longer accepting new claims or messages.
                 `;
             }
         } catch (err) {
@@ -978,7 +986,59 @@
                 errorBox.classList.remove("hidden");
             } finally {
                 submitBtn.disabled = false;
-                submitBtn.textContent = "Submit Ownership Claim";
+                submitBtn.textContent = "This Might Be Mine — Submit Claim";
+            }
+        });
+
+        // Scenario A: "I Found This Item" button & message submission
+        $("#toggleFoundMsgBtn").addEventListener("click", () => {
+            if (!state.studentAuthenticated) {
+                $("#foundAuthPrompt").classList.remove("hidden");
+                $("#foundMessageForm").classList.add("hidden");
+                return;
+            }
+            $("#foundAuthPrompt").classList.add("hidden");
+            $("#foundMessageForm").classList.toggle("hidden");
+        });
+
+        $("#goInboxFromModalBtn").addEventListener("click", () => {
+            closeItemModal();
+            navigateTo("inbox");
+        });
+
+        $("#foundMessageForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            if (!state.activeModalItemId) return;
+
+            const errBox = $("#foundMsgErrorBox");
+            const okBox = $("#foundMsgSuccessBox");
+            const btn = $("#foundMsgSubmitBtn");
+            errBox.classList.add("hidden");
+
+            const body = $("#foundMsgBody").value.trim();
+            if (body.length < 10) {
+                errBox.textContent = "Please write at least 10 characters explaining where and when you found it.";
+                errBox.classList.remove("hidden");
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = "Sending...";
+
+            try {
+                await apiRequest(`/api/items/${state.activeModalItemId}/found-message`, {
+                    method: "POST",
+                    body: JSON.stringify({ body }),
+                });
+                okBox.classList.remove("hidden");
+                $("#foundMessageForm").classList.add("hidden");
+                showToast("Private message delivered to owner's Inbox!", "success");
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.classList.remove("hidden");
+            } finally {
+                btn.disabled = false;
+                btn.textContent = "Send Private Message to Owner";
             }
         });
     }
@@ -1062,6 +1122,243 @@
     }
 
     // -----------------------------------------------------------------------
+    // Private Student Inbox, Notifications & Auth
+    // -----------------------------------------------------------------------
+    async function checkStudentSession() {
+        try {
+            const info = await apiRequest("/api/auth/session");
+            state.studentAuthenticated = Boolean(info.authenticated);
+            state.studentUser = info.authenticated ? info : null;
+
+            const badge = $("#inboxBadge");
+            if (info.authenticated && info.unread_count > 0) {
+                badge.textContent = info.unread_count;
+                badge.classList.remove("hidden");
+            } else {
+                badge.classList.add("hidden");
+            }
+            return info;
+        } catch (err) {
+            state.studentAuthenticated = false;
+            state.studentUser = null;
+            $("#inboxBadge").classList.add("hidden");
+            return { authenticated: false };
+        }
+    }
+
+    async function loadInboxView() {
+        const info = await checkStudentSession();
+        if (!info.authenticated) {
+            $("#studentAuthPanel").classList.remove("hidden");
+            $("#studentInboxWorkspace").classList.add("hidden");
+            $("#studentUserBar").classList.add("hidden");
+            return;
+        }
+
+        $("#studentAuthPanel").classList.add("hidden");
+        $("#studentInboxWorkspace").classList.remove("hidden");
+        $("#studentUserBar").classList.remove("hidden");
+        $("#studentUserLabel").textContent = `Signed in as ${info.display_name}`;
+
+        try {
+            const data = await apiRequest("/api/inbox");
+            renderStudentNotifications(data.notifications || []);
+            renderStudentThreads(data.threads || []);
+            renderStudentClaims(data.my_claims || []);
+        } catch (err) {
+            showToast(err.message, "error");
+        }
+    }
+
+    function renderStudentNotifications(notifs) {
+        const list = $("#studentNotificationsList");
+        if (!notifs.length) {
+            list.innerHTML = `<p class="text-xs text-slate-500">No notifications yet.</p>`;
+            return;
+        }
+        list.innerHTML = notifs
+            .map(
+                (n) => `
+                <div class="p-3 rounded-lg border ${n.is_read ? "bg-slate-50 border-slate-200" : "bg-teal-50/70 border-teal-200"}">
+                    <div class="flex items-center justify-between gap-2">
+                        <strong class="text-xs text-indigo-950">${escapeHtml(n.title)}</strong>
+                        ${!n.is_read ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-600 text-white">New</span>' : ""}
+                    </div>
+                    <p class="text-xs text-slate-700 mt-1">${escapeHtml(n.message)}</p>
+                </div>
+            `
+            )
+            .join("");
+    }
+
+    function renderStudentThreads(threads) {
+        const list = $("#studentThreadsList");
+        if (!threads.length) {
+            list.innerHTML = `<p class="text-xs text-slate-500">No private conversations yet. When someone finds your lost item or a claim is approved, messages appear here.</p>`;
+            return;
+        }
+        list.innerHTML = threads
+            .map((t) => {
+                const msgsHtml = t.messages
+                    .map(
+                        (m) => `
+                        <div class="p-2.5 rounded-lg text-xs ${
+                            m.is_mine
+                                ? "bg-indigo-900 text-white ml-6"
+                                : "bg-slate-100 text-slate-800 mr-6"
+                        }">
+                            <div class="font-semibold opacity-80 mb-0.5">${escapeHtml(m.sender_name)}</div>
+                            <div>${escapeHtml(m.body)}</div>
+                        </div>
+                    `
+                    )
+                    .join("");
+
+                return `
+                    <article class="border border-slate-200 rounded-xl p-4 bg-slate-50">
+                        <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
+                            <div class="text-xs">
+                                <span class="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-200">${escapeHtml(t.item_reference)}</span>
+                                <strong class="text-indigo-950 ml-1">${escapeHtml(t.item_title)}</strong>
+                                <span class="text-slate-500 ml-1">&bull; with ${escapeHtml(t.other_user_name)}</span>
+                            </div>
+                            <span class="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full ${getStatusBadgeClasses(t.item_status)}">${escapeHtml(t.item_status)}</span>
+                        </div>
+                        <div class="space-y-2 mb-3 max-h-56 overflow-y-auto">${msgsHtml}</div>
+                        <form class="thread-reply-form flex gap-2" data-item-id="${t.item_id}" data-recipient-id="${t.other_user_id}">
+                            <input type="text" required maxlength="800" placeholder="Write a private reply to coordinate collection..."
+                                class="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:border-indigo-900">
+                            <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
+                                Send
+                            </button>
+                        </form>
+                    </article>
+                `;
+            })
+            .join("");
+
+        list.querySelectorAll(".thread-reply-form").forEach((form) => {
+            form.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const input = form.querySelector("input");
+                const body = input.value.trim();
+                if (body.length < 2) return;
+
+                try {
+                    await apiRequest("/api/messages/reply", {
+                        method: "POST",
+                        body: JSON.stringify({
+                            item_id: Number(form.dataset.itemId),
+                            recipient_user_id: Number(form.dataset.recipientId),
+                            body,
+                        }),
+                    });
+                    input.value = "";
+                    showToast("Reply sent!", "success");
+                    await loadInboxView();
+                } catch (err) {
+                    showToast(err.message, "error");
+                }
+            });
+        });
+    }
+
+    function renderStudentClaims(claims) {
+        const list = $("#studentClaimsList");
+        if (!claims.length) {
+            list.innerHTML = `<p class="text-xs text-slate-500">You have not submitted any ownership claims while signed in.</p>`;
+            return;
+        }
+        list.innerHTML = claims
+            .map((c) => {
+                const badgeCls =
+                    c.claim_status === "Verified"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : c.claim_status === "Rejected"
+                        ? "bg-red-100 text-red-800"
+                        : "bg-amber-100 text-amber-800";
+                return `
+                    <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 bg-slate-50 text-xs">
+                        <div>
+                            <strong class="font-mono text-indigo-950">${escapeHtml(c.claim_reference)}</strong>
+                            &bull; ${escapeHtml(c.item_reference)} (${escapeHtml(c.item_title)})
+                            ${
+                                c.claim_status === "Verified"
+                                    ? `<div class="text-emerald-800 font-medium mt-1">Approved! Please collect at the College Lost-and-Found Desk / Social Welfare Dean's Office (subject to college approval).</div>`
+                                    : ""
+                            }
+                        </div>
+                        <span class="inline-block font-semibold px-2.5 py-0.5 rounded-full ${badgeCls}">${escapeHtml(c.claim_status)}</span>
+                    </div>
+                `;
+            })
+            .join("");
+    }
+
+    function setupInbox() {
+        async function doStudentLogin(username, password) {
+            const errBox = $("#studentLoginError");
+            errBox.classList.add("hidden");
+            try {
+                await apiRequest("/api/auth/login", {
+                    method: "POST",
+                    body: JSON.stringify({ username, password }),
+                });
+                showToast("Signed in to Student Inbox.", "success");
+                await loadInboxView();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.classList.remove("hidden");
+            }
+        }
+
+        $("#studentLoginForm").addEventListener("submit", (e) => {
+            e.preventDefault();
+            doStudentLogin($("#studentUsername").value.trim(), $("#studentPassword").value);
+        });
+
+        $$(".demo-student-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                doStudentLogin(btn.dataset.user, btn.dataset.pass);
+            });
+        });
+
+        $("#studentRegisterForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const errBox = $("#studentRegError");
+            errBox.classList.add("hidden");
+            try {
+                await apiRequest("/api/auth/register", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        username: $("#regUsername").value.trim(),
+                        display_name: $("#regDisplayName").value.trim(),
+                        password: $("#regPassword").value,
+                    }),
+                });
+                showToast("Account created & signed in!", "success");
+                await loadInboxView();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.classList.remove("hidden");
+            }
+        });
+
+        $("#studentLogoutBtn").addEventListener("click", async () => {
+            await apiRequest("/api/auth/logout", { method: "POST" });
+            showToast("Signed out of Student Inbox.");
+            await loadInboxView();
+        });
+
+        $("#markInboxReadBtn").addEventListener("click", async () => {
+            await apiRequest("/api/inbox/read", { method: "POST" });
+            await loadInboxView();
+        });
+
+        $("#refreshInboxBtn").addEventListener("click", loadInboxView);
+    }
+
+    // -----------------------------------------------------------------------
     // Admin Demo Dashboard
     // -----------------------------------------------------------------------
     async function checkAdminSession() {
@@ -1102,13 +1399,15 @@
         if (searchQ) params.set("q", searchQ);
 
         try {
-            const [itemsData, claimsData, stats] = await Promise.all([
+            const [itemsData, claimsData, stats, notifsData] = await Promise.all([
                 apiRequest(`/api/admin/items?${params.toString()}`),
                 apiRequest("/api/admin/claims"),
                 apiRequest("/api/stats"),
+                apiRequest("/api/admin/notifications"),
             ]);
 
             renderAdminSummary(stats, claimsData.claims || []);
+            renderAdminNotifications(notifsData.notifications || []);
             renderAdminItemsTable(itemsData.items || []);
             renderAdminClaims(claimsData.claims || []);
         } catch (err) {
@@ -1119,6 +1418,25 @@
                 showToast(err.message, "error");
             }
         }
+    }
+
+    function renderAdminNotifications(notifs) {
+        const list = $("#adminNotificationsList");
+        if (!notifs.length) {
+            list.innerHTML = `<p class="text-xs text-slate-500">No admin notifications.</p>`;
+            return;
+        }
+        list.innerHTML = notifs
+            .slice(0, 6)
+            .map(
+                (n) => `
+                <div class="p-2.5 rounded-lg border text-xs ${n.is_read ? "bg-slate-50 border-slate-200" : "bg-amber-50 border-amber-200"}">
+                    <strong class="text-indigo-950">${escapeHtml(n.title)}</strong> &mdash;
+                    <span class="text-slate-700">${escapeHtml(n.message)}</span>
+                </div>
+            `
+            )
+            .join("");
     }
 
     function renderAdminSummary(stats, claims) {
@@ -1353,6 +1671,10 @@
         $("#adminFilterType").addEventListener("change", loadAdminDashboardData);
         $("#adminFilterStatus").addEventListener("change", loadAdminDashboardData);
         $("#adminRefreshBtn").addEventListener("click", loadAdminDashboardData);
+        $("#adminMarkReadBtn").addEventListener("click", async () => {
+            await apiRequest("/api/admin/notifications/read", { method: "POST" });
+            await loadAdminDashboardData();
+        });
     }
 
     // -----------------------------------------------------------------------
@@ -1366,8 +1688,10 @@
         setupReportForm();
         setupModalAndClaims();
         setupAnalytics();
+        setupInbox();
         setupAdmin();
 
+        checkStudentSession();
         const initialHash = window.location.hash.replace("#", "");
         navigateTo(initialHash || "home");
     }
