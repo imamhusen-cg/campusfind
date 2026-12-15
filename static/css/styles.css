@@ -1,7 +1,13 @@
 /*
- * styles.css - Global font and supplementary styles for CamFind.
+ * styles.css - Global font, navigation alignment, and supplementary styles for CamFind.
  * Primary layout, colors, and responsive styling are provided by Tailwind CSS (CDN).
  */
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
 
 html {
     scroll-behavior: smooth;
@@ -14,4 +20,72 @@ input,
 select,
 textarea {
     font-family: "Google Sans", system-ui, -apple-system, sans-serif;
+}
+
+/* ==========================================================================
+   Shared Navigation Bar Styles (Uniform Height, Alignment & Hover Effects)
+   ========================================================================== */
+.nav-links-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.nav-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
+    min-height: 38px;
+    padding: 8px 12px;
+    margin: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.2;
+    color: #475569;
+    background-color: transparent;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.nav-link:hover {
+    background-color: #eef2ff;
+    color: #1e1b4b;
+}
+
+.nav-link:focus-visible {
+    outline: 2px solid #312e81;
+    outline-offset: 2px;
+}
+
+.nav-link.active {
+    background-color: #e0e7ff;
+    color: #1e1b4b;
+    font-weight: 600;
+}
+
+.nav-link-admin {
+    border-color: #cbd5e1;
+}
+
+.nav-link-admin:hover,
+.nav-link-admin.active {
+    border-color: #a5b4fc;
+}
+
+@media (max-width: 1023px) {
+    .nav-links-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 4px;
+    }
+
+    .nav-link {
+        justify-content: flex-start;
+        width: 100%;
+    }
 }

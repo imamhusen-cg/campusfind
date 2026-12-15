@@ -129,14 +129,7 @@
 
         $$(".nav-link").forEach((link) => {
             const isActive = link.dataset.nav === target;
-            link.classList.toggle("bg-indigo-50", isActive);
-            link.classList.toggle("text-indigo-900", isActive);
-            link.classList.toggle("font-semibold", isActive);
-            if (!isActive) {
-                link.classList.add("text-slate-600");
-            } else {
-                link.classList.remove("text-slate-600");
-            }
+            link.classList.toggle("active", isActive);
         });
 
         $("#mainNav").classList.add("hidden");
