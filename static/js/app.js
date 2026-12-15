@@ -36,8 +36,9 @@
         activeInboxTab: "messages",
         selectedFiles: [], // Array of File objects for Report form
         replaceIndex: null,
-        lostFoundChart: null,
         categoryChart: null,
+        statusChart: null,
+        monthlyTrendChart: null,
     };
 
     const $ = (selector) => document.querySelector(selector);
@@ -964,51 +965,76 @@
     // Recovery Analytics (Chart.js)
     // -----------------------------------------------------------------------
     async function loadAnalyticsView() {
+        const stateBox = $("#analyticsStateBox");
+        const content = $("#analyticsContent");
+
+        const params = new URLSearchParams();
+        const startDate = $("#anStartDate").value;
+        const endDate = $("#anEndDate").value;
+        const category = $("#anCategory").value;
+        const type = $("#anType").value;
+
+        if (startDate) params.set("start_date", startDate);
+        if (endDate) params.set("end_date", endDate);
+        if (category) params.set("category", category);
+        if (type) params.set("type", type);
+
+        stateBox.classList.remove("hidden");
+        stateBox.innerHTML = `<p class="text-sm">Loading analytics from database...</p>`;
+        content.classList.add("hidden");
+
         try {
-            const data = await apiRequest("/api/analytics");
+            const data = await apiRequest(`/api/analytics?${params.toString()}`);
 
             $("#analyticsHonestyBanner").innerHTML = `
-                <strong>Data Transparency:</strong> Current metrics reflect <strong>${data.total_reports}</strong> total records in SQLite
+                <strong>Data Transparency:</strong> Showing <strong>${data.total_reports}</strong> matching records from the persistent database
                 (<strong>${data.sample_records}</strong> demonstration sample records and <strong>${data.user_records}</strong> submitted reports).
-                Sample records are not real college recovery statistics.
+                Sample records are for demonstration only and do not represent real college recovery outcomes.
             `;
 
+            if (data.total_reports === 0) {
+                stateBox.classList.remove("hidden");
+                stateBox.innerHTML = `
+                    <h3 class="font-bold text-indigo-950 text-base mb-1">No matching analytics data</h3>
+                    <p class="text-sm text-slate-600">Try adjusting or resetting your date, category, or report-type filters.</p>
+                `;
+                content.classList.add("hidden");
+                return;
+            }
+
+            stateBox.classList.add("hidden");
+            content.classList.remove("hidden");
+
             $("#anTotal").textContent = data.total_reports;
-            $("#anLostFound").textContent = `${data.lost_items} / ${data.found_items}`;
+            $("#anLost").textContent = data.lost_items;
+            $("#anFound").textContent = data.found_items;
             $("#anReturned").textContent = data.returned_items;
-            $("#anPendingClaims").textContent = data.pending_claims;
-            $("#anAvgRecovery").textContent =
+            $("#anPending").textContent = data.pending_reports;
+
+            if (data.recovery_rate !== null) {
+                $("#anRecoveryRate").textContent = `${data.recovery_rate}%`;
+                $("#anRecoveryMeta").textContent = `${data.returned_items} / ${data.resolved_denominator} resolved`;
+            } else {
+                $("#anRecoveryRate").textContent = "N/A";
+                $("#anRecoveryMeta").textContent = "0 resolved cases";
+            }
+
+            $("#anAvgRecoveryNote").textContent =
                 data.avg_recovery_hours !== null
-                    ? `${data.avg_recovery_hours} hrs`
-                    : "N/A";
+                    ? `Avg. recovery time: ${data.avg_recovery_hours} hrs (${data.returned_with_timestamps} item${data.returned_with_timestamps === 1 ? "" : "s"})`
+                    : "Avg. recovery time: N/A";
+
+            renderAnalyticsActivity(data.recent_activity || []);
 
             if (typeof Chart === "undefined") return;
 
-            if (state.lostFoundChart) state.lostFoundChart.destroy();
             if (state.categoryChart) state.categoryChart.destroy();
+            if (state.statusChart) state.statusChart.destroy();
+            if (state.monthlyTrendChart) state.monthlyTrendChart.destroy();
 
-            state.lostFoundChart = new Chart($("#lostFoundChart"), {
-                type: "doughnut",
-                data: {
-                    labels: ["Lost Items", "Found Items"],
-                    datasets: [
-                        {
-                            data: [data.lost_items, data.found_items],
-                            backgroundColor: ["#dc2626", "#0d9488"],
-                            borderWidth: 2,
-                        },
-                    ],
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: { legend: { position: "bottom" } },
-                },
-            });
-
+            // 1. Category Bar Chart
             const catLabels = Object.keys(data.categories || {});
             const catValues = Object.values(data.categories || {});
-
             state.categoryChart = new Chart($("#categoryChart"), {
                 type: "bar",
                 data: {
@@ -1029,13 +1055,104 @@
                     scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } },
                 },
             });
+
+            // 2. Report Status Distribution Doughnut Chart
+            const statusLabels = ["Pending", "Approved", "Claim Submitted", "Returned", "Closed"];
+            const statusValues = statusLabels.map((s) => (data.statuses && data.statuses[s]) || 0);
+            state.statusChart = new Chart($("#statusChart"), {
+                type: "doughnut",
+                data: {
+                    labels: statusLabels,
+                    datasets: [
+                        {
+                            data: statusValues,
+                            backgroundColor: ["#f59e0b", "#1e3a8a", "#7c3aed", "#10b981", "#64748b"],
+                            borderWidth: 2,
+                        },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: "bottom" } },
+                },
+            });
+
+            // 3. Monthly Trend Chart (Submitted vs Returned)
+            const trend = data.monthly_trend || [];
+            state.monthlyTrendChart = new Chart($("#monthlyTrendChart"), {
+                type: "bar",
+                data: {
+                    labels: trend.map((t) => t.month),
+                    datasets: [
+                        {
+                            label: "Reports Submitted",
+                            data: trend.map((t) => t.submitted),
+                            backgroundColor: "#312e81",
+                            borderRadius: 5,
+                        },
+                        {
+                            label: "Items Returned",
+                            data: trend.map((t) => t.returned),
+                            backgroundColor: "#0d9488",
+                            borderRadius: 5,
+                        },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: "bottom" } },
+                    scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } },
+                },
+            });
         } catch (err) {
-            showToast("Failed to load analytics data.", "error");
+            stateBox.classList.remove("hidden");
+            stateBox.innerHTML = `<p class="text-sm text-red-700">Failed to load analytics data: ${escapeHtml(err.message)}</p>`;
+            content.classList.add("hidden");
         }
+    }
+
+    function renderAnalyticsActivity(items) {
+        const list = $("#analyticsRecentActivity");
+        if (!items.length) {
+            list.innerHTML = `<p class="text-xs text-slate-500">No recent activity.</p>`;
+            return;
+        }
+        list.innerHTML = items
+            .map(
+                (a) => `
+                <button type="button" class="analytics-activity-item w-full text-left p-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50/40 transition flex items-center justify-between gap-2" data-item-id="${a.id}">
+                    <div class="min-w-0">
+                        <div class="text-xs font-semibold text-indigo-950 truncate">${escapeHtml(a.title)}</div>
+                        <div class="text-[11px] text-slate-500">
+                            <span class="font-mono">${escapeHtml(a.reference_code)}</span> &bull; ${escapeHtml(a.activity_type)}
+                            ${a.is_sample ? " (Sample)" : ""}
+                        </div>
+                    </div>
+                    <span class="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${getStatusBadgeClasses(a.status)}">${escapeHtml(a.status)}</span>
+                </button>
+            `
+            )
+            .join("");
+
+        list.querySelectorAll(".analytics-activity-item").forEach((btn) => {
+            btn.addEventListener("click", () => openItemModal(Number(btn.dataset.itemId)));
+        });
     }
 
     function setupAnalytics() {
         $("#refreshAnalyticsBtn").addEventListener("click", loadAnalyticsView);
+        ["#anStartDate", "#anEndDate", "#anCategory", "#anType"].forEach((sel) => {
+            $(sel).addEventListener("change", loadAnalyticsView);
+        });
+        $("#anResetFiltersBtn").addEventListener("click", () => {
+            $("#anStartDate").value = "";
+            $("#anEndDate").value = "";
+            $("#anCategory").value = "";
+            $("#anType").value = "";
+            loadAnalyticsView();
+        });
     }
 
     // -----------------------------------------------------------------------

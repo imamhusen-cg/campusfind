@@ -594,45 +594,127 @@ def get_my_reports():
 
 @app.route("/api/analytics", methods=["GET"])
 def get_analytics():
-    """Return recovery analytics from SQLite without inventing statistics."""
+    """
+    Return filtered recovery analytics computed directly from the persistent database.
+    Supports query params: start_date, end_date, category, type.
+    Never exposes private claim details or personal user info.
+    """
+    start_date = (request.args.get("start_date") or "").strip()
+    end_date = (request.args.get("end_date") or "").strip()
+    category = (request.args.get("category") or "").strip()
+    report_type = (request.args.get("type") or "").strip().lower()
+
+    clauses = []
+    params = []
+
+    if start_date:
+        clauses.append("item_date >= ?")
+        params.append(start_date)
+    if end_date:
+        clauses.append("item_date <= ?")
+        params.append(end_date)
+    if category and category in ALLOWED_CATEGORIES:
+        clauses.append("category = ?")
+        params.append(category)
+    if report_type in ("lost", "found"):
+        clauses.append("report_type = ?")
+        params.append(report_type)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
     conn = get_db_connection()
     try:
-        total_reports = conn.execute("SELECT COUNT(*) AS cnt FROM items").fetchone()["cnt"]
-        lost_items = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'lost'").fetchone()["cnt"]
-        found_items = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'found'").fetchone()["cnt"]
-        returned_items = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE status = 'Returned'").fetchone()["cnt"]
-        pending_claims = conn.execute("SELECT COUNT(*) AS cnt FROM claims WHERE status = 'Pending Review'").fetchone()["cnt"]
-        sample_records = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE is_sample = 1").fetchone()["cnt"]
-
-        cat_rows = conn.execute(
-            "SELECT category, COUNT(*) AS cnt FROM items GROUP BY category ORDER BY cnt DESC"
+        rows = conn.execute(
+            f"""
+            SELECT id, reference_code, report_type, title, category, item_date,
+                   status, is_sample, created_at, returned_at
+            FROM items
+            {where_sql}
+            ORDER BY item_date ASC, id ASC
+            """,
+            params,
         ).fetchall()
-        categories = {r["category"]: r["cnt"] for r in cat_rows}
 
-        status_rows = conn.execute(
-            "SELECT status, COUNT(*) AS cnt FROM items GROUP BY status"
-        ).fetchall()
-        statuses = {r["status"]: r["cnt"] for r in status_rows}
+        total_reports = len(rows)
+        lost_items = sum(1 for r in rows if r["report_type"] == "lost")
+        found_items = sum(1 for r in rows if r["report_type"] == "found")
+        returned_items = sum(1 for r in rows if r["status"] == "Returned")
+        pending_reports = sum(1 for r in rows if r["status"] == "Pending")
+        closed_items = sum(1 for r in rows if r["status"] == "Closed")
+        sample_records = sum(1 for r in rows if r["is_sample"])
 
-        returned_rows = conn.execute(
-            "SELECT created_at, returned_at FROM items WHERE status = 'Returned' AND returned_at IS NOT NULL"
-        ).fetchall()
+        # Recovery rate = Returned / (Returned + Closed) * 100 (excludes active unresolved reports)
+        resolved_denominator = returned_items + closed_items
+        recovery_rate = (
+            round((returned_items / resolved_denominator) * 100, 1)
+            if resolved_denominator > 0
+            else None
+        )
+
+        # Category & Status distributions
+        categories = {}
+        statuses = {s: 0 for s in ("Pending", "Approved", "Claim Submitted", "Returned", "Closed")}
+        monthly_map = {}
         durations_hours = []
-        for r in returned_rows:
-            try:
-                created_dt = datetime.fromisoformat(r["created_at"])
-                returned_dt = datetime.fromisoformat(r["returned_at"])
-                diff_hours = (returned_dt - created_dt).total_seconds() / 3600.0
-                if diff_hours >= 0:
-                    durations_hours.append(diff_hours)
-            except ValueError:
-                continue
 
+        for r in rows:
+            cat = r["category"]
+            categories[cat] = categories.get(cat, 0) + 1
+
+            st = r["status"]
+            statuses[st] = statuses.get(st, 0) + 1
+
+            # Monthly submitted count (using item_date YYYY-MM)
+            sub_month = (r["item_date"] or r["created_at"] or "")[:7]
+            if sub_month:
+                if sub_month not in monthly_map:
+                    monthly_map[sub_month] = {"month": sub_month, "submitted": 0, "returned": 0}
+                monthly_map[sub_month]["submitted"] += 1
+
+            if r["status"] == "Returned":
+                ret_month = (r["returned_at"] or r["item_date"] or "")[:7]
+                if ret_month:
+                    if ret_month not in monthly_map:
+                        monthly_map[ret_month] = {"month": ret_month, "submitted": 0, "returned": 0}
+                    monthly_map[ret_month]["returned"] += 1
+
+                if r["returned_at"] and r["created_at"]:
+                    try:
+                        created_dt = datetime.fromisoformat(r["created_at"])
+                        returned_dt = datetime.fromisoformat(r["returned_at"])
+                        diff_hours = (returned_dt - created_dt).total_seconds() / 3600.0
+                        if diff_hours >= 0:
+                            durations_hours.append(diff_hours)
+                    except ValueError:
+                        pass
+
+        monthly_trend = [monthly_map[m] for m in sorted(monthly_map.keys())]
         avg_recovery_hours = (
             round(sum(durations_hours) / len(durations_hours), 1)
             if durations_hours
             else None
         )
+
+        # Public-safe recent activity (latest submissions & returns, no private claim details)
+        activity_rows = sorted(
+            rows,
+            key=lambda r: (r["returned_at"] or r["created_at"] or ""),
+            reverse=True,
+        )[:8]
+        recent_activity = [
+            {
+                "id": r["id"],
+                "reference_code": r["reference_code"],
+                "title": r["title"],
+                "report_type": r["report_type"],
+                "category": r["category"],
+                "status": r["status"],
+                "is_sample": bool(r["is_sample"]),
+                "activity_time": r["returned_at"] or r["created_at"],
+                "activity_type": "Marked Returned" if r["status"] == "Returned" and r["returned_at"] else "Report Submitted",
+            }
+            for r in activity_rows
+        ]
 
         return jsonify(
             {
@@ -640,11 +722,16 @@ def get_analytics():
                 "lost_items": lost_items,
                 "found_items": found_items,
                 "returned_items": returned_items,
-                "pending_claims": pending_claims,
+                "pending_reports": pending_reports,
+                "closed_items": closed_items,
+                "resolved_denominator": resolved_denominator,
+                "recovery_rate": recovery_rate,
                 "sample_records": sample_records,
                 "user_records": total_reports - sample_records,
                 "categories": categories,
                 "statuses": statuses,
+                "monthly_trend": monthly_trend,
+                "recent_activity": recent_activity,
                 "avg_recovery_hours": avg_recovery_hours,
                 "returned_with_timestamps": len(durations_hours),
             }

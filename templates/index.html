@@ -554,7 +554,7 @@
                     <div>
                         <h1 class="text-2xl sm:text-3xl font-bold text-indigo-950">Recovery Analytics</h1>
                         <p class="text-sm text-slate-600 mt-1">
-                            Live summary metrics computed directly from the SQLite database.
+                            Live summary metrics computed directly from the persistent database.
                         </p>
                     </div>
                     <button type="button" id="refreshAnalyticsBtn" class="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-indigo-900">
@@ -562,46 +562,119 @@
                     </button>
                 </div>
 
-                <div id="analyticsHonestyBanner" class="bg-indigo-50 border border-indigo-200 text-indigo-950 rounded-xl px-4 py-3 text-sm mb-6">
+                <div id="analyticsHonestyBanner" class="bg-indigo-50 border border-indigo-200 text-indigo-950 rounded-xl px-4 py-3 text-sm mb-5">
                     Loading record breakdown...
                 </div>
 
-                <!-- Analytics KPI Cards -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
-                    <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                        <span class="text-xs font-semibold text-slate-500 uppercase">Total Reports</span>
-                        <strong id="anTotal" class="block text-2xl font-bold text-indigo-950 mt-1">—</strong>
-                    </div>
-                    <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                        <span class="text-xs font-semibold text-slate-500 uppercase">Lost vs Found</span>
-                        <strong id="anLostFound" class="block text-2xl font-bold text-indigo-950 mt-1">—</strong>
-                    </div>
-                    <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                        <span class="text-xs font-semibold text-slate-500 uppercase">Items Returned</span>
-                        <strong id="anReturned" class="block text-2xl font-bold text-emerald-700 mt-1">—</strong>
-                    </div>
-                    <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                        <span class="text-xs font-semibold text-slate-500 uppercase">Pending Claims</span>
-                        <strong id="anPendingClaims" class="block text-2xl font-bold text-amber-700 mt-1">—</strong>
-                    </div>
-                    <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                        <span class="text-xs font-semibold text-slate-500 uppercase">Avg Recovery Time</span>
-                        <strong id="anAvgRecovery" class="block text-2xl font-bold text-teal-700 mt-1">—</strong>
+                <!-- Analytics Filters -->
+                <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm mb-6">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                        <div>
+                            <label for="anStartDate" class="block text-xs font-semibold text-slate-600 mb-1">From Date</label>
+                            <input type="date" id="anStartDate" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                        </div>
+                        <div>
+                            <label for="anEndDate" class="block text-xs font-semibold text-slate-600 mb-1">To Date</label>
+                            <input type="date" id="anEndDate" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                        </div>
+                        <div>
+                            <label for="anCategory" class="block text-xs font-semibold text-slate-600 mb-1">Category</label>
+                            <select id="anCategory" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                                <option value="">All Categories</option>
+                                <option value="Electronics">Electronics</option>
+                                <option value="Stationery & Books">Stationery &amp; Books</option>
+                                <option value="ID & Cards">ID &amp; Cards</option>
+                                <option value="Bottles & Containers">Bottles &amp; Containers</option>
+                                <option value="Accessories">Accessories</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="anType" class="block text-xs font-semibold text-slate-600 mb-1">Report Type</label>
+                            <select id="anType" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+                                <option value="">All Types</option>
+                                <option value="lost">Lost</option>
+                                <option value="found">Found</option>
+                            </select>
+                        </div>
+                        <div class="flex lg:justify-end">
+                            <button type="button" id="anResetFiltersBtn" class="w-full lg:w-auto px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-indigo-900">
+                                Reset Filters
+                            </button>
+                        </div>
                     </div>
                 </div>
 
-                <!-- Chart.js Charts -->
-                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
-                        <h2 class="text-base font-bold text-indigo-950 mb-4">Lost vs. Found Distribution</h2>
-                        <div class="h-64 flex items-center justify-center">
-                            <canvas id="lostFoundChart"></canvas>
+                <!-- Loading / Error / No-Data State -->
+                <div id="analyticsStateBox" class="hidden bg-white border border-dashed border-slate-300 rounded-xl p-10 text-center text-slate-600 mb-6"></div>
+
+                <div id="analyticsContent" class="space-y-6">
+                    <!-- Summary KPI Cards -->
+                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+                        <div class="bg-white border border-slate-200 border-t-4 border-t-indigo-900 rounded-xl p-4 shadow-sm">
+                            <span class="text-xs font-semibold text-slate-500 uppercase">Total Reports</span>
+                            <strong id="anTotal" class="block text-2xl font-bold text-indigo-950 mt-1">—</strong>
+                        </div>
+                        <div class="bg-white border border-slate-200 border-t-4 border-t-red-600 rounded-xl p-4 shadow-sm">
+                            <span class="text-xs font-semibold text-slate-500 uppercase">Lost Items</span>
+                            <strong id="anLost" class="block text-2xl font-bold text-red-700 mt-1">—</strong>
+                        </div>
+                        <div class="bg-white border border-slate-200 border-t-4 border-t-teal-600 rounded-xl p-4 shadow-sm">
+                            <span class="text-xs font-semibold text-slate-500 uppercase">Found Items</span>
+                            <strong id="anFound" class="block text-2xl font-bold text-teal-700 mt-1">—</strong>
+                        </div>
+                        <div class="bg-white border border-slate-200 border-t-4 border-t-emerald-600 rounded-xl p-4 shadow-sm">
+                            <span class="text-xs font-semibold text-slate-500 uppercase">Returned Items</span>
+                            <strong id="anReturned" class="block text-2xl font-bold text-emerald-700 mt-1">—</strong>
+                        </div>
+                        <div class="bg-white border border-slate-200 border-t-4 border-t-amber-500 rounded-xl p-4 shadow-sm">
+                            <span class="text-xs font-semibold text-slate-500 uppercase">Pending Reports</span>
+                            <strong id="anPending" class="block text-2xl font-bold text-amber-700 mt-1">—</strong>
+                        </div>
+                        <div class="bg-white border border-slate-200 border-t-4 border-t-indigo-600 rounded-xl p-4 shadow-sm">
+                            <span class="text-xs font-semibold text-slate-500 uppercase">Recovery Rate</span>
+                            <strong id="anRecoveryRate" class="block text-2xl font-bold text-indigo-950 mt-1">—</strong>
+                            <span id="anRecoveryMeta" class="text-[11px] text-slate-500 block mt-0.5">—</span>
                         </div>
                     </div>
-                    <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
-                        <h2 class="text-base font-bold text-indigo-950 mb-4">Reports by Item Category</h2>
-                        <div class="h-64">
-                            <canvas id="categoryChart"></canvas>
+
+                    <!-- Recovery Rate Methodology Note -->
+                    <div class="bg-slate-100 border border-slate-200 rounded-xl px-4 py-2.5 text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                            <strong>Recovery Rate Formula:</strong> Returned &divide; (Returned + Closed) &times; 100. Excludes unresolved active reports (Pending, Approved, Claim Submitted).
+                        </span>
+                        <span id="anAvgRecoveryNote" class="font-medium text-indigo-950"></span>
+                    </div>
+
+                    <!-- Charts Row: Category Bar & Status Doughnut -->
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                            <h2 class="text-base font-bold text-indigo-950 mb-4">Reports by Item Category</h2>
+                            <div class="h-64">
+                                <canvas id="categoryChart"></canvas>
+                            </div>
+                        </div>
+                        <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                            <h2 class="text-base font-bold text-indigo-950 mb-4">Report Status Distribution</h2>
+                            <div class="h-64 flex items-center justify-center">
+                                <canvas id="statusChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Monthly Trend Chart & Recent Activity -->
+                    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        <div class="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                            <h2 class="text-base font-bold text-indigo-950 mb-4">Monthly Trend (Submitted vs. Returned)</h2>
+                            <div class="h-64">
+                                <canvas id="monthlyTrendChart"></canvas>
+                            </div>
+                        </div>
+
+                        <div class="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
+                            <h2 class="text-base font-bold text-indigo-950 mb-3">Recent Activity</h2>
+                            <p class="text-xs text-slate-500 mb-3">Latest public report submissions and return updates.</p>
+                            <div id="analyticsRecentActivity" class="space-y-2.5 max-h-64 overflow-y-auto"></div>
                         </div>
                     </div>
                 </div>
