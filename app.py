@@ -1,20 +1,18 @@
 """
-app.py - Clean, streamlined Flask backend for CamFind (Hardware Drop Box + Web Portal).
+app.py - Zero-Admin Flask backend for CamFind (2-Way Hardware Drop Box + Web Portal).
 
-Core Features:
-- Item listings, search (including Drop Box keypad code), and filters
-- Photo uploads (JPG/JPEG/PNG/WebP, max 3 images, 5 MB each) stored in DB
-- Rule-based Smart Match Finder for Lost items
-- Live Arduino Hardware Box integration (/api/hardware/event & /api/hardware/latest)
-- Privacy-first ownership claims and Admin Demo management
+Workflow:
+1. Finder presses FOUND + 1-5 + # on the Arduino Drop Box -> /api/hardware/drop auto-publishes item!
+2. Owner finds it in Browse Items -> clicks Claim -> /api/items/<id>/claim returns secret 4-digit Pickup Code!
+3. Owner enters Pickup Code on Arduino keypad (C -> 4829 -> #) -> /api/hardware/verify-pickup
+   verifies code, lights Green LED on box, and marks item Returned!
 """
 
 import json
 import os
 import re
 import uuid
-from datetime import date, datetime, timedelta
-from functools import wraps
+from datetime import date, datetime
 from flask import (
     Flask,
     Response,
@@ -24,14 +22,14 @@ from flask import (
     render_template,
     request,
     send_from_directory,
-    session,
 )
-from werkzeug.security import check_password_hash
 
 from db import (
     CAMPUS_LOCATION_OPTIONS,
+    HARDWARE_PRESETS,
     IS_POSTGRES,
     UPLOAD_FOLDER,
+    generate_pickup_code,
     get_db_connection,
     init_db,
     insert_returning_id,
@@ -54,9 +52,6 @@ ALLOWED_CATEGORIES = {
     "Other",
 }
 
-ALLOWED_STATUSES = {"Pending", "Approved", "Claim Submitted", "Returned", "Closed"}
-ALLOWED_CLAIM_STATUSES = {"Pending Review", "Verified", "Rejected"}
-
 COLOUR_WORDS = {
     "black", "blue", "red", "silver", "white", "grey", "gray", "green",
     "yellow", "brown", "navy", "pink", "orange", "purple", "gold", "clear",
@@ -69,18 +64,6 @@ STOPWORDS = {
 }
 
 init_db()
-
-
-def admin_required(view_func):
-    """Protect admin endpoints using server-side Flask session cookies."""
-
-    @wraps(view_func)
-    def wrapped(*args, **kwargs):
-        if not session.get("admin_id"):
-            return jsonify({"error": "Please sign in as Admin first."}), 401
-        return view_func(*args, **kwargs)
-
-    return wrapped
 
 
 def parse_image_paths(raw_json):
@@ -99,7 +82,8 @@ def format_image_url(path):
     return f"/uploads/{path}"
 
 
-def serialize_item(row):
+def serialize_public_item(row):
+    """Never expose pickup_code in public listings."""
     filenames = parse_image_paths(row["image_paths"])
     return {
         "id": row["id"],
@@ -183,11 +167,10 @@ def extract_tokens(text):
 
 
 def find_smart_matches(conn, lost_item):
-    """Rule-based matching comparing a Lost item against active Found items."""
     found_rows = conn.execute(
         """
         SELECT * FROM items
-        WHERE report_type = 'found' AND status NOT IN ('Returned', 'Closed') AND id != ?
+        WHERE report_type = 'found' AND status = 'Active' AND id != ?
         ORDER BY item_date DESC, id DESC
         """,
         (lost_item["id"],),
@@ -195,7 +178,6 @@ def find_smart_matches(conn, lost_item):
 
     lost_tokens = extract_tokens(f"{lost_item['title']} {lost_item['description']}")
     lost_colours = lost_tokens & COLOUR_WORDS
-    lost_loc = extract_tokens(lost_item["location"])
 
     matches = []
     for found in found_rows:
@@ -216,12 +198,12 @@ def find_smart_matches(conn, lost_item):
             score += min(30, len(shared_kw) * 10)
             reasons.append(f"matching keywords ({', '.join(shared_kw[:3])})")
 
-        if found["location_zone"] == lost_item["location_zone"] or (lost_loc & extract_tokens(found["location"])):
+        if found["location_zone"] == lost_item["location_zone"]:
             score += 15
             reasons.append(f"nearby location ({found['location_zone']})")
 
         if score >= 35:
-            d = serialize_item(found)
+            d = serialize_public_item(found)
             d["match_score"] = min(score, 100)
             d["match_reason"] = ", ".join(reasons).capitalize() + "."
             matches.append(d)
@@ -277,60 +259,150 @@ def health_check():
 
 
 # ---------------------------------------------------------------------------
-# Live Hardware Box Endpoints (Arduino USB Bridge -> Website)
+# 2-Way Hardware Drop Box Endpoints (Auto-Publish + Pickup Code Verify)
 # ---------------------------------------------------------------------------
-@app.route("/api/hardware/event", methods=["POST"])
-def receive_hardware_event():
+@app.route("/api/hardware/drop", methods=["POST"])
+def hardware_auto_drop():
     """
-    Receive a live event from hardware/usb_bridge.py (or demo trigger).
-    Payload: { "report_type": "lost"|"found", "box_code": "1055", "source": "Arduino USB" }
+    Called automatically by usb_bridge.py when a student presses FOUND/LOST + 1-5 + # on the Box.
+    Zero admin work: immediately creates & publishes the listing in Browse Items!
     """
     payload = request.get_json(silent=True) or {}
-    report_type = (payload.get("report_type") or "").strip().lower()
-    box_code = (payload.get("box_code") or "").strip().upper()
-    source = (payload.get("source") or "Arduino USB").strip()[:40]
+    report_type = (payload.get("report_type") or "found").strip().lower()
+    preset_code = (payload.get("preset_code") or "1").strip().upper()
+    location_zone = (payload.get("location_zone") or "Main Academic Block").strip()
 
     if report_type not in ("lost", "found"):
         return jsonify({"error": "report_type must be lost or found."}), 400
-    if not box_code or not re.match(r"^[A-Z0-9\-]{1,16}$", box_code):
+    if not preset_code or not re.match(r"^[A-Z0-9\-]{1,16}$", preset_code):
         return jsonify({"error": "Invalid keypad code."}), 400
+
+    # Map preset 1-5 to clean item name & category (fallback to Other if custom code)
+    first_digit = preset_code[0]
+    if preset_code in HARDWARE_PRESETS:
+        title, category, desc = HARDWARE_PRESETS[preset_code]
+    elif first_digit in HARDWARE_PRESETS:
+        base_title, category, desc = HARDWARE_PRESETS[first_digit]
+        title = f"{base_title} (Box #{preset_code})"
+    else:
+        title = f"Drop Box Item #{preset_code}"
+        category = "Other"
+        desc = f"Item submitted at the CamFind Hardware Box with code #{preset_code}."
 
     conn = get_db_connection()
     try:
+        ref_code = generate_reference_code(conn, "CF", "items", "reference_code")
+        pickup_code = generate_pickup_code(conn) if report_type == "found" else ""
+        now_iso = datetime.now().isoformat()
+
         new_id = insert_returning_id(
             conn,
             """
-            INSERT INTO hardware_events (report_type, box_code, source, handled, created_at)
-            VALUES (?, ?, ?, 0, ?)
+            INSERT INTO items (
+                reference_code, report_type, title, category, item_date,
+                location, location_zone, description, box_code, pickup_code,
+                image_paths, status, is_sample, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'Active', 0, ?)
             """,
-            (report_type, box_code, source, datetime.now().isoformat()),
+            (
+                ref_code,
+                report_type,
+                title,
+                category,
+                date.today().isoformat(),
+                "CamFind Drop Box",
+                location_zone if location_zone in set(CAMPUS_LOCATION_OPTIONS) else "Main Academic Block",
+                desc,
+                preset_code,
+                pickup_code,
+                now_iso,
+            ),
+        )
+
+        summary = f"Auto-published from Box: {title} ({report_type.upper()} #{preset_code})"
+        conn.execute(
+            """
+            INSERT INTO hardware_events (event_type, summary, item_id, acknowledged, created_at)
+            VALUES ('DROP', ?, ?, 0, ?)
+            """,
+            (summary, new_id, now_iso),
         )
         conn.commit()
+
+        row = conn.execute("SELECT * FROM items WHERE id = ?", (new_id,)).fetchone()
         return jsonify(
             {
-                "id": new_id,
-                "report_type": report_type,
-                "box_code": box_code,
-                "source": source,
-                "message": f"Hardware signal received: {report_type.upper()} #{box_code}",
+                "message": summary,
+                "item": serialize_public_item(row),
             }
         ), 201
     finally:
         conn.close()
 
 
+@app.route("/api/hardware/verify-pickup", methods=["POST"])
+def hardware_verify_pickup():
+    """
+    Called when the owner enters their 4-digit Pickup Code on the Arduino Box (C -> code -> #)
+    or via the website Box Simulator. Verifies the code and marks the item Returned!
+    """
+    payload = request.get_json(silent=True) or {}
+    pickup_code = (payload.get("pickup_code") or "").strip()
+
+    if not re.match(r"^\d{4}$", pickup_code):
+        return jsonify({"valid": False, "error": "Enter a valid 4-digit pickup code."}), 400
+
+    conn = get_db_connection()
+    try:
+        item = conn.execute(
+            """
+            SELECT * FROM items
+            WHERE pickup_code = ? AND report_type = 'found' AND status = 'Ready for Pickup'
+            """,
+            (pickup_code,),
+        ).fetchone()
+
+        if not item:
+            return jsonify({"valid": False, "error": "Invalid or already used pickup code."}), 404
+
+        now_iso = datetime.now().isoformat()
+        conn.execute(
+            "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ?",
+            (now_iso, item["id"]),
+        )
+        summary = f"Pickup Verified on Box! {item['title']} ({item['reference_code']}) marked Returned."
+        conn.execute(
+            """
+            INSERT INTO hardware_events (event_type, summary, item_id, acknowledged, created_at)
+            VALUES ('RETURNED', ?, ?, 0, ?)
+            """,
+            (summary, item["id"], now_iso),
+        )
+        conn.commit()
+
+        return jsonify(
+            {
+                "valid": True,
+                "title": item["title"],
+                "reference_code": item["reference_code"],
+                "message": summary,
+            }
+        )
+    finally:
+        conn.close()
+
+
 @app.route("/api/hardware/latest", methods=["GET"])
 def get_latest_hardware_events():
-    """Return unhandled signals from the Arduino Drop Box for live UI updates."""
     conn = get_db_connection()
     try:
         rows = conn.execute(
             """
-            SELECT id, report_type, box_code, source, created_at
+            SELECT id, event_type, summary, item_id, created_at
             FROM hardware_events
-            WHERE handled = 0
+            WHERE acknowledged = 0
             ORDER BY id DESC
-            LIMIT 5
+            LIMIT 3
             """
         ).fetchall()
         return jsonify({"events": [dict(r) for r in rows]})
@@ -342,7 +414,7 @@ def get_latest_hardware_events():
 def dismiss_hardware_event(event_id):
     conn = get_db_connection()
     try:
-        conn.execute("UPDATE hardware_events SET handled = 1 WHERE id = ?", (event_id,))
+        conn.execute("UPDATE hardware_events SET acknowledged = 1 WHERE id = ?", (event_id,))
         conn.commit()
         return jsonify({"ok": True})
     finally:
@@ -350,7 +422,7 @@ def dismiss_hardware_event(event_id):
 
 
 # ---------------------------------------------------------------------------
-# Public Item & Claim APIs
+# Public Item & Zero-Admin Instant Claim APIs
 # ---------------------------------------------------------------------------
 @app.route("/api/stats", methods=["GET"])
 def get_stats():
@@ -377,7 +449,6 @@ def list_items():
     search_q = (request.args.get("q") or "").strip()
     report_type = (request.args.get("type") or "").strip().lower()
     category = (request.args.get("category") or "").strip()
-    status = (request.args.get("status") or "").strip()
     limit_param = request.args.get("limit", type=int)
 
     clauses = []
@@ -393,9 +464,6 @@ def list_items():
     if category and category in ALLOWED_CATEGORIES:
         clauses.append("category = ?")
         params.append(category)
-    if status and status in ALLOWED_STATUSES:
-        clauses.append("status = ?")
-        params.append(status)
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     limit_sql = f"LIMIT {max(1, min(limit_param, 100))}" if limit_param else ""
@@ -403,10 +471,10 @@ def list_items():
     conn = get_db_connection()
     try:
         rows = conn.execute(
-            f"SELECT * FROM items {where_sql} ORDER BY item_date DESC, id DESC {limit_sql}",
+            f"SELECT * FROM items {where_sql} ORDER BY id DESC {limit_sql}",
             params,
         ).fetchall()
-        return jsonify({"items": [serialize_item(r) for r in rows]})
+        return jsonify({"items": [serialize_public_item(r) for r in rows]})
     finally:
         conn.close()
 
@@ -418,7 +486,7 @@ def get_item_detail(item_id):
         row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
         if not row:
             return jsonify({"error": "Item not found."}), 404
-        data = serialize_item(row)
+        data = serialize_public_item(row)
         data["matches"] = find_smart_matches(conn, row) if row["report_type"] == "lost" else []
         return jsonify({"item": data})
     finally:
@@ -455,8 +523,6 @@ def create_item():
         return jsonify({"error": "Please enter the campus spot."}), 400
     if len(description) < 5 or len(description) > 600:
         return jsonify({"error": "Please enter a brief description (5+ characters)."}), 400
-    if box_code and not re.match(r"^[A-Z0-9\-]{1,16}$", box_code):
-        return jsonify({"error": "Drop Box code may only use A-Z, 0-9, and dashes."}), 400
 
     conn = get_db_connection()
     try:
@@ -465,46 +531,44 @@ def create_item():
             return jsonify({"error": img_err}), 400
 
         ref_code = generate_reference_code(conn, "CF", "items", "reference_code")
+        pickup_code = generate_pickup_code(conn) if report_type == "found" else ""
+
         new_id = insert_returning_id(
             conn,
             """
             INSERT INTO items (
                 reference_code, report_type, title, category, item_date,
-                location, location_zone, description, box_code, image_paths,
-                status, is_sample, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Approved', 0, ?)
+                location, location_zone, description, box_code, pickup_code,
+                image_paths, status, is_sample, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', 0, ?)
             """,
             (
                 ref_code, report_type, title, category, item_date,
-                location, location_zone, description, box_code,
+                location, location_zone, description, box_code, pickup_code,
                 json.dumps(saved_filenames), datetime.now().isoformat(),
             ),
         )
-
-        # Mark any matching pending hardware box signal as handled
-        if box_code:
-            conn.execute(
-                "UPDATE hardware_events SET handled = 1 WHERE box_code = ?",
-                (box_code,),
-            )
-
         conn.commit()
         new_row = conn.execute("SELECT * FROM items WHERE id = ?", (new_id,)).fetchone()
         matches = find_smart_matches(conn, new_row) if report_type == "lost" else []
 
-        return jsonify({"message": "Report published!", "item": serialize_item(new_row), "matches": matches}), 201
+        return jsonify({"message": "Report published!", "item": serialize_public_item(new_row), "matches": matches}), 201
     finally:
         conn.close()
 
 
-@app.route("/api/items/<int:item_id>/claims", methods=["POST"])
-def submit_claim(item_id):
+@app.route("/api/items/<int:item_id>/claim", methods=["POST"])
+def claim_item(item_id):
+    """
+    Zero-Admin Claim: Owner provides brief identifying proof, item becomes 'Ready for Pickup',
+    and the secret 4-digit Pickup Code is revealed ONLY to this claimant for Box verification!
+    """
     payload = request.get_json(silent=True) or {}
     explanation = (payload.get("ownership_explanation") or "").strip()
     contact = (payload.get("claimant_contact") or "").strip()
 
-    if len(explanation) < 8:
-        return jsonify({"error": "Please describe how you can identify this item (8+ characters)."}), 400
+    if len(explanation) < 5:
+        return jsonify({"error": "Please enter a brief identifying detail (at least 5 characters)."}), 400
 
     conn = get_db_connection()
     try:
@@ -512,159 +576,33 @@ def submit_claim(item_id):
         if not item:
             return jsonify({"error": "Item not found."}), 404
         if item["report_type"] != "found":
-            return jsonify({"error": "Claims can only be submitted for Found items."}), 400
-        if item["status"] in ("Returned", "Closed"):
-            return jsonify({"error": f"This item is already {item['status']}."}), 400
+            return jsonify({"error": "Claims can only be made on Found items."}), 400
+        if item["status"] != "Active":
+            return jsonify({"error": f"This item is already '{item['status']}'."}), 400
 
+        pickup_code = item["pickup_code"] or generate_pickup_code(conn)
         claim_ref = generate_reference_code(conn, "CLM", "claims", "claim_reference")
+
         conn.execute(
             """
-            INSERT INTO claims (item_id, claim_reference, ownership_explanation, claimant_contact, status, created_at)
-            VALUES (?, ?, ?, ?, 'Pending Review', ?)
+            INSERT INTO claims (item_id, claim_reference, ownership_explanation, claimant_contact, created_at)
+            VALUES (?, ?, ?, ?, ?)
             """,
             (item_id, claim_ref, explanation, contact, datetime.now().isoformat()),
         )
-        conn.execute("UPDATE items SET status = 'Claim Submitted' WHERE id = ?", (item_id,))
+        conn.execute(
+            "UPDATE items SET status = 'Ready for Pickup', pickup_code = ? WHERE id = ?",
+            (pickup_code, item_id),
+        )
         conn.commit()
-        return jsonify({"message": "Claim submitted for staff verification.", "claim_reference": claim_ref}), 201
-    finally:
-        conn.close()
 
-
-# ---------------------------------------------------------------------------
-# Admin Routes
-# ---------------------------------------------------------------------------
-@app.route("/api/admin/session", methods=["GET"])
-def admin_session():
-    if session.get("admin_id"):
-        return jsonify({"authenticated": True, "display_name": session.get("admin_name")})
-    return jsonify({"authenticated": False})
-
-
-@app.route("/api/admin/login", methods=["POST"])
-def admin_login():
-    payload = request.get_json(silent=True) or {}
-    username = (payload.get("username") or "").strip()
-    password = payload.get("password") or ""
-
-    conn = get_db_connection()
-    try:
-        admin = conn.execute("SELECT * FROM admins WHERE username = ?", (username,)).fetchone()
-        if not admin or not check_password_hash(admin["password_hash"], password):
-            return jsonify({"error": "Invalid username or password."}), 401
-        session["admin_id"] = admin["id"]
-        session["admin_name"] = admin["display_name"]
-        return jsonify({"authenticated": True, "display_name": admin["display_name"]})
-    finally:
-        conn.close()
-
-
-@app.route("/api/admin/logout", methods=["POST"])
-def admin_logout():
-    session.pop("admin_id", None)
-    session.pop("admin_name", None)
-    return jsonify({"authenticated": False})
-
-
-@app.route("/api/admin/items", methods=["GET"])
-@admin_required
-def admin_list_items():
-    conn = get_db_connection()
-    try:
-        rows = conn.execute("SELECT * FROM items ORDER BY id DESC").fetchall()
-        return jsonify({"items": [serialize_item(r) for r in rows]})
-    finally:
-        conn.close()
-
-
-@app.route("/api/admin/items/<int:item_id>/status", methods=["PATCH"])
-@admin_required
-def admin_update_status(item_id):
-    payload = request.get_json(silent=True) or {}
-    new_status = (payload.get("status") or "").strip()
-    if new_status not in ALLOWED_STATUSES:
-        return jsonify({"error": "Invalid status."}), 400
-
-    conn = get_db_connection()
-    try:
-        if new_status == "Returned":
-            conn.execute(
-                "UPDATE items SET status = ?, returned_at = ? WHERE id = ?",
-                (new_status, datetime.now().isoformat(), item_id),
-            )
-        else:
-            conn.execute("UPDATE items SET status = ? WHERE id = ?", (new_status, item_id))
-        conn.commit()
-        return jsonify({"message": f"Updated to {new_status}."})
-    finally:
-        conn.close()
-
-
-@app.route("/api/admin/items/<int:item_id>", methods=["DELETE"])
-@admin_required
-def admin_delete_item(item_id):
-    conn = get_db_connection()
-    try:
-        row = conn.execute("SELECT image_paths FROM items WHERE id = ?", (item_id,)).fetchone()
-        if not row:
-            return jsonify({"error": "Item not found."}), 404
-        for fn in parse_image_paths(row["image_paths"]):
-            if not fn.startswith("sample/"):
-                conn.execute("DELETE FROM uploaded_images WHERE filename = ?", (fn,))
-        conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
-        conn.commit()
-        return jsonify({"message": "Item deleted."})
-    finally:
-        conn.close()
-
-
-@app.route("/api/admin/claims", methods=["GET"])
-@admin_required
-def admin_list_claims():
-    conn = get_db_connection()
-    try:
-        rows = conn.execute(
-            """
-            SELECT c.id, c.item_id, c.claim_reference, c.ownership_explanation,
-                   c.claimant_contact, c.status AS claim_status, c.created_at,
-                   i.reference_code AS item_reference, i.title AS item_title, i.box_code
-            FROM claims c
-            JOIN items i ON c.item_id = i.id
-            ORDER BY c.id DESC
-            """
-        ).fetchall()
-        return jsonify({"claims": [dict(r) for r in rows]})
-    finally:
-        conn.close()
-
-
-@app.route("/api/admin/claims/<int:claim_id>", methods=["PATCH"])
-@admin_required
-def admin_review_claim(claim_id):
-    payload = request.get_json(silent=True) or {}
-    new_status = (payload.get("status") or "").strip()
-    if new_status not in ALLOWED_CLAIM_STATUSES:
-        return jsonify({"error": "Invalid claim status."}), 400
-
-    conn = get_db_connection()
-    try:
-        claim = conn.execute("SELECT * FROM claims WHERE id = ?", (claim_id,)).fetchone()
-        if not claim:
-            return jsonify({"error": "Claim not found."}), 404
-
-        conn.execute("UPDATE claims SET status = ? WHERE id = ?", (new_status, claim_id))
-        if new_status == "Verified":
-            conn.execute(
-                "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ?",
-                (datetime.now().isoformat(), claim["item_id"]),
-            )
-        elif new_status == "Rejected":
-            conn.execute(
-                "UPDATE items SET status = 'Approved' WHERE id = ? AND status = 'Claim Submitted'",
-                (claim["item_id"],),
-            )
-        conn.commit()
-        return jsonify({"message": f"Claim marked {new_status}."})
+        return jsonify(
+            {
+                "message": "Claim accepted! Use your 4-digit Pickup Code at the CamFind Box.",
+                "claim_reference": claim_ref,
+                "pickup_code": pickup_code,
+            }
+        ), 201
     finally:
         conn.close()
 

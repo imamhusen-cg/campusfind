@@ -1,5 +1,5 @@
 """
-db.py - Clean, beginner-friendly database setup for CamFind (Software + Hardware Box).
+db.py - Database setup for CamFind (Zero-Admin Hardware Box + Web Portal).
 
 Supports:
 - SQLite (campusfind.db) locally in VS Code
@@ -8,11 +8,11 @@ Supports:
 
 import json
 import os
+import random
 import sqlite3
 import ssl
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
-from werkzeug.security import generate_password_hash
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATABASE_URL = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or ""
@@ -35,15 +35,21 @@ CAMPUS_LOCATION_OPTIONS = [
     "Other Campus Area",
 ]
 
+# Preset 1-5 keypad mapping on the CamFind Hardware Drop Box
+HARDWARE_PRESETS = {
+    "1": ("Pen / Stationery", "Stationery & Books", "Stationery item dropped at the CamFind Box."),
+    "2": ("Calculator / Electronics", "Electronics", "Electronic item dropped at the CamFind Box."),
+    "3": ("Water Bottle", "Bottles & Containers", "Water bottle reported at the CamFind Box."),
+    "4": ("ID Card / Keys", "ID & Cards", "ID card or keys dropped at the CamFind Box."),
+    "5": ("Campus Item", "Other", "Item reported via the CamFind Hardware Box."),
+}
+
 
 class DictRow(dict):
-    """Dictionary row supporting dict key access."""
     pass
 
 
 class CompatCursor:
-    """Wraps a pg8000 cursor to accept SQLite-style '?' placeholders."""
-
     def __init__(self, raw_cursor, is_postgres=False):
         self._cur = raw_cursor
         self._is_pg = is_postgres
@@ -76,8 +82,6 @@ class CompatCursor:
 
 
 class CompatConnection:
-    """Unified connection wrapper over SQLite and PostgreSQL."""
-
     def __init__(self, raw_conn, is_postgres=False):
         self._conn = raw_conn
         self.is_postgres = is_postgres
@@ -98,7 +102,6 @@ class CompatConnection:
 
 
 def get_db_connection():
-    """Return a PostgreSQL connection if DATABASE_URL is set, otherwise local SQLite."""
     if IS_POSTGRES:
         import pg8000.dbapi
 
@@ -122,7 +125,6 @@ def get_db_connection():
 
 
 def insert_returning_id(conn, sql, params):
-    """Insert a row and return its auto-generated integer id."""
     if conn.is_postgres:
         row = conn.execute(f"{sql.rstrip().rstrip(';')} RETURNING id", params).fetchone()
         return row["id"] if row else None
@@ -130,14 +132,25 @@ def insert_returning_id(conn, sql, params):
     return cur.lastrowid
 
 
+def generate_pickup_code(conn):
+    """Generate a unique 4-digit pickup code (1000-9999) for box verification."""
+    while True:
+        code = str(random.randint(1000, 9999))
+        exists = conn.execute(
+            "SELECT 1 FROM items WHERE pickup_code = ? AND status != 'Returned'",
+            (code,),
+        ).fetchone()
+        if not exists:
+            return code
+
+
 def init_db():
-    """Create tables and seed sample data for CamFind."""
     os.makedirs(UPLOAD_FOLDER, exist_ok=True)
     conn = get_db_connection()
     pk = "SERIAL PRIMARY KEY" if conn.is_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
     blob_type = "BYTEA" if conn.is_postgres else "BLOB"
 
-    # 1. Items / Reports table
+    # 1. Items table (pickup_code is hidden from public browse API)
     conn.execute(
         f"""
         CREATE TABLE IF NOT EXISTS items (
@@ -148,12 +161,13 @@ def init_db():
             category TEXT NOT NULL,
             item_date TEXT NOT NULL,
             location TEXT NOT NULL,
-            location_zone TEXT NOT NULL DEFAULT 'Main Academic Block',
+            location_zone TEXT NOT NULL DEFAULT 'CamFind Drop Box',
             description TEXT NOT NULL,
             box_code TEXT DEFAULT '',
+            pickup_code TEXT DEFAULT '',
             image_paths TEXT NOT NULL DEFAULT '[]',
-            status TEXT NOT NULL DEFAULT 'Approved'
-                CHECK(status IN ('Pending', 'Approved', 'Claim Submitted', 'Returned', 'Closed')),
+            status TEXT NOT NULL DEFAULT 'Active'
+                CHECK(status IN ('Active', 'Ready for Pickup', 'Returned')),
             is_sample INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             returned_at TEXT DEFAULT NULL
@@ -173,7 +187,7 @@ def init_db():
         """
     )
 
-    # 3. Ownership Claims table
+    # 3. Claims table
     conn.execute(
         f"""
         CREATE TABLE IF NOT EXISTS claims (
@@ -182,50 +196,26 @@ def init_db():
             claim_reference TEXT UNIQUE NOT NULL,
             ownership_explanation TEXT NOT NULL,
             claimant_contact TEXT DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'Pending Review'
-                CHECK(status IN ('Pending Review', 'Verified', 'Rejected')),
             created_at TEXT NOT NULL
         );
         """
     )
 
-    # 4. Live Hardware Box Events table (populated by Arduino USB bridge or demo trigger)
+    # 4. Live Hardware Box Events table
     conn.execute(
         f"""
         CREATE TABLE IF NOT EXISTS hardware_events (
             id {pk},
-            report_type TEXT NOT NULL CHECK(report_type IN ('lost', 'found')),
-            box_code TEXT NOT NULL,
-            source TEXT NOT NULL DEFAULT 'Arduino USB',
-            handled INTEGER NOT NULL DEFAULT 0,
+            event_type TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            item_id INTEGER DEFAULT NULL,
+            acknowledged INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
         );
         """
     )
 
-    # 5. Admin / Staff accounts table
-    conn.execute(
-        f"""
-        CREATE TABLE IF NOT EXISTS admins (
-            id {pk},
-            username TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL,
-            display_name TEXT NOT NULL
-        );
-        """
-    )
-
-    # Seed demo staff account
-    existing_admin = conn.execute(
-        "SELECT id FROM admins WHERE username = ?", ("dean_staff",)
-    ).fetchone()
-    if not existing_admin:
-        conn.execute(
-            "INSERT INTO admins (username, password_hash, display_name) VALUES (?, ?, ?)",
-            ("dean_staff", generate_password_hash("campusfind-demo"), "Social Welfare Staff (Demo)"),
-        )
-
-    # Seed 6 realistic demonstration items if empty
+    # Seed realistic sample items if empty
     item_count = conn.execute("SELECT COUNT(*) AS cnt FROM items").fetchone()
     total_items = item_count["cnt"] if isinstance(item_count, dict) else item_count[0]
     if total_items == 0:
@@ -235,41 +225,41 @@ def init_db():
             (
                 "CF-2026-0001", "found", "Black scientific calculator", "Electronics",
                 (today - timedelta(days=1)).isoformat(),
-                "Bench outside reading room", "Main Library",
-                "Black Casio scientific calculator found on a bench outside the main library.",
-                "1042", json.dumps(["sample/calculator.jpg"]), "Approved", 1,
+                "CamFind Drop Box (Library)", "Main Library",
+                "Black Casio scientific calculator dropped at the CamFind Box.",
+                "2", "4182", json.dumps(["sample/calculator.jpg"]), "Active", 1,
                 (now - timedelta(days=1, hours=3)).isoformat(), None,
             ),
             (
                 "CF-2026-0002", "lost", "Blue insulated water bottle", "Bottles & Containers",
                 (today - timedelta(days=2)).isoformat(),
                 "Cafeteria seating area", "Central Canteen",
-                "Matte blue stainless-steel water bottle (750 ml) left near the canteen tables.",
-                "", json.dumps(["sample/water_bottle.jpg"]), "Approved", 1,
+                "Matte blue stainless-steel water bottle (750 ml) left near canteen tables.",
+                "", "", json.dumps(["sample/water_bottle.jpg"]), "Active", 1,
                 (now - timedelta(days=2, hours=2)).isoformat(), None,
             ),
             (
                 "CF-2026-0003", "found", "Spiral-bound engineering notebook", "Stationery & Books",
                 (today - timedelta(days=2)).isoformat(),
                 "Room B-204", "Classroom Block",
-                "Dark grey A4 spiral notebook with circuit diagrams inside, found under a desk.",
-                "", json.dumps(["sample/notebook.jpg"]), "Claim Submitted", 1,
+                "Dark grey A4 spiral notebook with circuit diagrams inside.",
+                "1", "5294", json.dumps(["sample/notebook.jpg"]), "Active", 1,
                 (now - timedelta(days=2, hours=5)).isoformat(), None,
             ),
             (
                 "CF-2026-0004", "lost", "Student ID card (details redacted)", "ID & Cards",
                 (today - timedelta(days=3)).isoformat(),
                 "Main Block Courtyard", "Main Academic Block",
-                "Student ID card in a clear sleeve with a navy lanyard, misplaced near main block.",
-                "", json.dumps(["sample/id_card.svg"]), "Approved", 1,
+                "Student ID card in a clear sleeve with a navy lanyard.",
+                "", "", json.dumps(["sample/id_card.svg"]), "Active", 1,
                 (now - timedelta(days=3, hours=1)).isoformat(), None,
             ),
             (
                 "CF-2026-0005", "found", "Silver USB flash drive (32GB)", "Electronics",
                 (today - timedelta(days=4)).isoformat(),
                 "Lab 2, Workstation #14", "Computer Laboratory",
-                "Compact silver metal USB drive found plugged into workstation #14.",
-                "", json.dumps(["sample/usb_drive.jpg"]), "Returned", 1,
+                "Compact silver metal USB drive found in Lab 2.",
+                "2", "7731", json.dumps(["sample/usb_drive.jpg"]), "Returned", 1,
                 (now - timedelta(days=4, hours=8)).isoformat(),
                 (now - timedelta(days=3, hours=14)).isoformat(),
             ),
@@ -277,8 +267,8 @@ def init_db():
                 "CF-2026-0006", "found", "Foldable black umbrella", "Accessories",
                 (today - timedelta(days=5)).isoformat(),
                 "Workshop Corridor", "Engineering Workshop",
-                "Compact black foldable umbrella left on the coat rack outside the workshop.",
-                "2085", json.dumps(["sample/umbrella.jpg"]), "Pending", 1,
+                "Compact black foldable umbrella left outside the workshop.",
+                "5", "6109", json.dumps(["sample/umbrella.jpg"]), "Active", 1,
                 (now - timedelta(days=5)).isoformat(), None,
             ),
         ]
@@ -288,29 +278,11 @@ def init_db():
                 """
                 INSERT INTO items (
                     reference_code, report_type, title, category, item_date,
-                    location, location_zone, description, box_code, image_paths,
-                    status, is_sample, created_at, returned_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    location, location_zone, description, box_code, pickup_code,
+                    image_paths, status, is_sample, created_at, returned_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 it,
-            )
-
-        notebook = conn.execute(
-            "SELECT id FROM items WHERE reference_code = 'CF-2026-0003'"
-        ).fetchone()
-        if notebook:
-            conn.execute(
-                """
-                INSERT INTO claims (item_id, claim_reference, ownership_explanation, claimant_contact, status, created_at)
-                VALUES (?, ?, ?, ?, 'Pending Review', ?)
-                """,
-                (
-                    notebook["id"],
-                    "CLM-2026-0001",
-                    "Sample claim: First page says 'Digital Logic Design' in red ink.",
-                    "sample.student@college.edu",
-                    (now - timedelta(days=1)).isoformat(),
-                ),
             )
 
     conn.commit()

@@ -1,23 +1,13 @@
 """
-usb_bridge.py - Connects the CamFind Arduino Drop Box to the CamFind Website over USB!
+usb_bridge.py - 2-Way USB Bridge between Arduino CamFind Box and CamFind Website.
 
-How it works:
-1. Automatically finds the Arduino Uno COM port (or pass --port COM3).
-2. Listens for lines printed by camfind_box.ino:
-      SUBMITTED -> Type: FOUND | Code: 1055
-3. Sends that signal straight to the CamFind server (/api/hardware/event)
-   so a live notification banner pops up on the website immediately!
-
-Usage (local website):
-    python hardware/usb_bridge.py
-
-Usage (live Vercel website):
-    python hardware/usb_bridge.py --url https://campusfind-jade-nu.vercel.app
+1. DROP|FOUND|1   -> Calls POST /api/hardware/drop (Auto-publishes item!)
+2. VERIFY|4829    -> Calls POST /api/hardware/verify-pickup
+                     Replies "OK|<title>\n" or "FAIL\n" back to Arduino!
 """
 
 import argparse
 import json
-import re
 import time
 import urllib.error
 import urllib.request
@@ -26,10 +16,8 @@ try:
     import serial
     import serial.tools.list_ports
 except ImportError:
-    print("Missing pyserial. Install it with: pip install -r hardware/requirements_hardware.txt")
+    print("Missing pyserial. Run: pip install -r hardware/requirements_hardware.txt")
     raise SystemExit(1)
-
-LINE_PATTERN = re.compile(r"Type:\s*(LOST|FOUND)\s*\|\s*Code:\s*([A-Za-z0-9\-]+)", re.IGNORECASE)
 
 
 def find_arduino_port():
@@ -43,38 +31,63 @@ def find_arduino_port():
     return ports[0].device
 
 
-def send_event(base_url, report_type, box_code):
-    endpoint = base_url.rstrip("/") + "/api/hardware/event"
-    payload = json.dumps(
-        {
-            "report_type": report_type.lower(),
-            "box_code": box_code.upper(),
-            "source": "Arduino USB Box",
-        }
-    ).encode("utf-8")
+def post_json(url, payload):
+    data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        endpoint,
-        data=payload,
+        url,
+        data=data,
         headers={"Content-Type": "application/json"},
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-            print(f"[SENT TO WEBSITE] {body.get('message')}")
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="ignore")
+        try:
+            return err.code, json.loads(body)
+        except ValueError:
+            return err.code, {"error": body}
     except urllib.error.URLError as exc:
-        print(f"[ERROR] Could not reach {endpoint}: {exc}")
+        return 0, {"error": str(exc)}
+
+
+def process_serial_line(line, base_url):
+    """Parse DROP|... or VERIFY|... lines from Arduino and return optional serial reply."""
+    base = base_url.rstrip("/")
+    if line.startswith("DROP|"):
+        parts = line.split("|", 2)
+        if len(parts) == 3:
+            report_type = parts[1].strip().lower()
+            preset_code = parts[2].strip().upper()
+            status, body = post_json(
+                f"{base}/api/hardware/drop",
+                {"report_type": report_type, "preset_code": preset_code},
+            )
+            print(f"[AUTO-PUBLISHED ({status})] {body.get('message') or body.get('error')}")
+        return None
+
+    if line.startswith("VERIFY|"):
+        pickup_code = line.split("|", 1)[1].strip()
+        status, body = post_json(
+            f"{base}/api/hardware/verify-pickup",
+            {"pickup_code": pickup_code},
+        )
+        if status == 200 and body.get("valid"):
+            title = body.get("title", "Item")
+            print(f"[PICKUP VALID] {body.get('message')}")
+            return f"OK|{title}\n"
+        print(f"[PICKUP INVALID] Code {pickup_code}: {body.get('error')}")
+        return "FAIL\n"
+
+    return None
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CamFind Arduino USB Bridge")
-    parser.add_argument("--port", help="Serial COM port (e.g., COM3). Auto-detected if omitted.")
-    parser.add_argument("--baud", type=int, default=9600, help="Baud rate (default: 9600)")
-    parser.add_argument(
-        "--url",
-        default="http://127.0.0.1:5000",
-        help="CamFind website URL (default: http://127.0.0.1:5000)",
-    )
+    parser = argparse.ArgumentParser(description="CamFind 2-Way Arduino USB Bridge")
+    parser.add_argument("--port", help="COM port (e.g. COM3). Auto-detected if omitted.")
+    parser.add_argument("--baud", type=int, default=9600)
+    parser.add_argument("--url", default="http://127.0.0.1:5000", help="CamFind website URL")
     args = parser.parse_args()
 
     port = args.port or find_arduino_port()
@@ -82,18 +95,18 @@ def main():
         print("No Arduino / USB serial port found. Plug in the Arduino USB cable and try again.")
         raise SystemExit(1)
 
-    print(f"Connecting to CamFind Box on {port} ({args.baud} baud) -> {args.url}")
+    print(f"2-Way CamFind Bridge connected on {port} -> {args.url}")
     with serial.Serial(port, args.baud, timeout=1) as ser:
-        time.sleep(2)  # Wait for Arduino Uno reset after serial open
-        print("Listening for Drop Box submissions... (Press Ctrl+C to stop)")
+        time.sleep(2)
+        print("Ready! Waiting for DROP or VERIFY signals from the box...")
         while True:
             raw = ser.readline().decode("utf-8", errors="ignore").strip()
             if not raw:
                 continue
             print(f"[ARDUINO] {raw}")
-            match = LINE_PATTERN.search(raw)
-            if match:
-                send_event(args.url, match.group(1), match.group(2))
+            reply = process_serial_line(raw, args.url)
+            if reply:
+                ser.write(reply.encode("utf-8"))
 
 
 if __name__ == "__main__":

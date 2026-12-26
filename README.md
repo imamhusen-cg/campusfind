@@ -1,12 +1,11 @@
-# CamFind — Hardware Drop Box + Lost & Found Portal
+# CamFind — Zero-Admin 2-Way Hardware Drop Box + Web Portal
 
-A simple, streamlined **Hardware + Software** college project connecting a physical **Arduino Uno Drop Box** directly to a **Flask + SQLite/PostgreSQL** web portal.
+A simple, automatic **Hardware + Software** college project connecting an **Arduino Uno Drop Box** directly to a **Flask + SQLite/PostgreSQL** web portal—no manual admin work needed!
 
-## 4 Simple Tabs
-1. **Home:** Live Hardware Box banner, 4 summary counters, 3-step workflow, and Latest Items.
-2. **Browse Items:** Search by item name, location, or Drop Box keypad code (`1042`), filter by Lost/Found & Category, and submit claims.
-3. **Report Item:** Report Lost or Found items with optional photos and Drop Box code + instant Smart Match Finder.
-4. **Admin:** 1-click Demo Staff login (`dean_staff` / `campusfind-demo`), Live Hardware Box Signals, Item Queue, and Claims Review.
+## How the 2-Way Flow Works
+1. **Box → Website (Auto-Publish):** Finder presses **FOUND** + **1–5** (`1=Pen/Stationery`, `2=Electronics`, `3=Bottle`, `4=ID/Keys`, `5=Other`) + **#** on the Arduino Drop Box. The item publishes automatically to **Browse & Claim**.
+2. **Claim Online:** The owner opens **Browse & Claim**, clicks the item, enters a short identifying detail, and immediately receives a **4-digit Pickup Code** (e.g. `4829`).
+3. **Website → Box (Pickup Verification):** Owner enters `4829` on the box (**C** → `4829` → **#**). The Arduino verifies it over USB, lights the **Green LED** (`VALID! TAKE ITEM`), and automatically marks the item **Returned** on the website!
 
 ---
 
@@ -20,11 +19,11 @@ python app.py
 ```
 Open **http://127.0.0.1:5000** in your browser.
 
-### 2. Connect the Arduino Hardware Box (Optional Live USB Link)
-Upload `hardware/camfind_box.ino` to your Arduino Uno, keep the USB cable plugged into your laptop, and in a second PowerShell terminal run:
+### 2. Connect the Arduino Box (2-Way USB Bridge)
+Upload `hardware/camfind_box.ino` to your Arduino Uno, keep it plugged in via USB, and run:
 ```powershell
 .\.venv\Scripts\Activate.ps1
 pip install -r hardware/requirements_hardware.txt
 python hardware/usb_bridge.py
 ```
-*(To push live hardware signals to your deployed Vercel site instead of localhost, run: `python hardware/usb_bridge.py --url https://campusfind-jade-nu.vercel.app`)*
+*(Or connect directly to your deployed Vercel site: `python hardware/usb_bridge.py --url https://campusfind-jade-nu.vercel.app`)*
