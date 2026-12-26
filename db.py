@@ -186,6 +186,7 @@ def init_db():
             description TEXT NOT NULL,
             private_notes TEXT DEFAULT '',
             contact_info TEXT DEFAULT '',
+            box_code TEXT DEFAULT '',
             image_paths TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'Pending'
                 CHECK(status IN ('Pending', 'Approved', 'Claim Submitted', 'Returned', 'Closed')),
@@ -384,6 +385,7 @@ def init_db():
                 "description": "Black non-programmable Casio scientific calculator found on a bench outside the main library reading room.",
                 "private_notes": "Has a small scratched initial on the back battery cover and a faded blue sticker.",
                 "contact_info": "Held at Social Welfare Desk (Sample)",
+                "box_code": "1042",
                 "image_paths": json.dumps(["sample/calculator.jpg"]),
                 "status": "Approved",
                 "reporter_user_id": student_b_id,
@@ -474,6 +476,7 @@ def init_db():
                 "description": "Compact black foldable umbrella with a wooden-style handle, left on the coat rack outside the workshop.",
                 "private_notes": "Has a small tear on the velcro strap.",
                 "contact_info": "Held at Security Desk (Sample)",
+                "box_code": "2085",
                 "image_paths": json.dumps(["sample/umbrella.jpg"]),
                 "status": "Pending",
                 "reporter_user_id": student_b_id,
@@ -489,8 +492,8 @@ def init_db():
                 INSERT INTO items (
                     reference_code, report_type, title, category, item_date,
                     location, location_zone, description, private_notes, contact_info,
-                    image_paths, status, reporter_user_id, is_sample, created_at, returned_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    box_code, image_paths, status, reporter_user_id, is_sample, created_at, returned_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item["reference_code"],
@@ -503,6 +506,7 @@ def init_db():
                     item["description"],
                     item["private_notes"],
                     item["contact_info"],
+                    item.get("box_code", ""),
                     item["image_paths"],
                     item["status"],
                     item["reporter_user_id"],

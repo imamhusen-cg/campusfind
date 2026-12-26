@@ -157,6 +157,35 @@
                 </div>
             </div>
 
+            <!-- Physical Hardware Integration: CamFind Drop Box -->
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-4">
+                <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div>
+                            <span class="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 mb-1.5">
+                                Hardware + Software Prototype
+                            </span>
+                            <h2 class="text-lg sm:text-xl font-bold text-indigo-950">CamFind Physical Lost &amp; Found Drop Box</h2>
+                        </div>
+                        <span class="text-xs text-slate-500">Arduino Uno &bull; 16&times;2 LCD &bull; 4&times;4 Keypad &bull; Red/Green LEDs</span>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs sm:text-sm text-slate-600">
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                            <strong class="text-indigo-950 block mb-1">1. Select LOST or FOUND</strong>
+                            Students press the <span class="text-red-700 font-semibold">Red (LOST)</span> or <span class="text-teal-700 font-semibold">Green (FOUND)</span> button on the box; the matching LED lights up.
+                        </div>
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                            <strong class="text-indigo-950 block mb-1">2. Enter Keypad Code &amp; Drop Note</strong>
+                            Enter a short item code on the 4&times;4 keypad, confirm on the 16&times;2 LCD, and drop a written note into the slot.
+                        </div>
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                            <strong class="text-indigo-950 block mb-1">3. Staff Sync to CamFind</strong>
+                            Because the standalone Arduino box has no Wi-Fi module, staff review the box notes and log the keypad code into the website manually.
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- How It Works Section -->
             <div class="max-w-6xl mx-auto px-4 sm:px-6 py-6">
                 <div class="mb-5">
@@ -543,13 +572,25 @@
                         <span class="field-error text-xs text-red-600 block mt-1" id="err-private_notes"></span>
                     </div>
 
-                    <div>
-                        <label for="reportContact" class="block text-sm font-semibold text-slate-800 mb-1">
-                            Optional Contact Method <span class="text-xs font-normal text-slate-500">(Handled privately)</span>
-                        </label>
-                        <input type="text" id="reportContact" name="contact_info" maxlength="150" placeholder="e.g., College email or 'Left at Social Welfare Desk'"
-                            class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900">
-                        <span class="field-error text-xs text-red-600 block mt-1" id="err-contact_info"></span>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="reportContact" class="block text-sm font-semibold text-slate-800 mb-1">
+                                Optional Contact Method <span class="text-xs font-normal text-slate-500">(Handled privately)</span>
+                            </label>
+                            <input type="text" id="reportContact" name="contact_info" maxlength="150" placeholder="e.g., College email or 'Left at Social Welfare Desk'"
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900">
+                            <span class="field-error text-xs text-red-600 block mt-1" id="err-contact_info"></span>
+                        </div>
+
+                        <div>
+                            <label for="reportBoxCode" class="block text-sm font-semibold text-slate-800 mb-1">
+                                Drop Box Keypad Code <span class="text-xs font-normal text-slate-500">(Optional, if used)</span>
+                            </label>
+                            <input type="text" id="reportBoxCode" name="box_code" maxlength="16" placeholder="e.g., 1042 (from LCD on Drop Box)"
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-900/20 focus:border-indigo-900">
+                            <span class="text-xs text-slate-500 block mt-1">Links your web report to the physical CamFind Drop Box code.</span>
+                            <span class="field-error text-xs text-red-600 block mt-1" id="err-box_code"></span>
+                        </div>
                     </div>
 
                     <div class="flex flex-wrap gap-3 pt-2">
@@ -1087,6 +1128,76 @@
                         </div>
                     </div>
 
+                    <!-- Log Physical Drop Box Note (Manual Hardware -> Web Sync) -->
+                    <div class="bg-white border border-slate-200 border-l-4 border-l-teal-600 rounded-xl p-5 shadow-sm">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                            <div>
+                                <h2 class="text-base font-bold text-indigo-950">Log Physical Drop Box Note</h2>
+                                <p class="text-xs text-slate-600">
+                                    Transcribe a written note and 4&times;4 keypad code collected from the Arduino CamFind Drop Box directly as an Approved listing.
+                                </p>
+                            </div>
+                        </div>
+                        <form id="adminDropBoxForm" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                            <div id="adminDropBoxErr" class="hidden sm:col-span-2 lg:col-span-4 bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-xs"></div>
+                            <div>
+                                <label for="dbType" class="block text-xs font-semibold text-slate-600 mb-1">Box LED Selection</label>
+                                <select id="dbType" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white">
+                                    <option value="found">Found (Green LED)</option>
+                                    <option value="lost">Lost (Red LED)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="dbBoxCode" class="block text-xs font-semibold text-slate-600 mb-1">4&times;4 Keypad Code</label>
+                                <input type="text" id="dbBoxCode" maxlength="16" required placeholder="e.g., 1042"
+                                    class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono uppercase">
+                            </div>
+                            <div>
+                                <label for="dbTitle" class="block text-xs font-semibold text-slate-600 mb-1">Item Name</label>
+                                <input type="text" id="dbTitle" maxlength="100" required placeholder="e.g., Black Casio watch"
+                                    class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs">
+                            </div>
+                            <div>
+                                <label for="dbCategory" class="block text-xs font-semibold text-slate-600 mb-1">Category</label>
+                                <select id="dbCategory" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white">
+                                    <option value="Electronics">Electronics</option>
+                                    <option value="Stationery & Books">Stationery &amp; Books</option>
+                                    <option value="ID & Cards">ID &amp; Cards</option>
+                                    <option value="Bottles & Containers">Bottles &amp; Containers</option>
+                                    <option value="Accessories">Accessories</option>
+                                    <option value="Other">Other</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="dbZone" class="block text-xs font-semibold text-slate-600 mb-1">Campus Location</label>
+                                <select id="dbZone" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white">
+                                    <option value="Main Library">Main Library</option>
+                                    <option value="Central Canteen">Central Canteen</option>
+                                    <option value="Main Academic Block">Main Academic Block</option>
+                                    <option value="Classroom Block">Classroom Block</option>
+                                    <option value="Computer Laboratory">Computer Laboratory</option>
+                                    <option value="Engineering Workshop">Engineering Workshop</option>
+                                    <option value="Other Campus Area">Other Campus Area</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="dbLocation" class="block text-xs font-semibold text-slate-600 mb-1">Specific Spot</label>
+                                <input type="text" id="dbLocation" maxlength="120" required placeholder="e.g., Drop Box near Main Block"
+                                    class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs">
+                            </div>
+                            <div>
+                                <label for="dbDescription" class="block text-xs font-semibold text-slate-600 mb-1">Note Summary</label>
+                                <input type="text" id="dbDescription" maxlength="600" required placeholder="Brief public item details from note..."
+                                    class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs">
+                            </div>
+                            <div>
+                                <button type="submit" id="dbSubmitBtn" class="w-full px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
+                                    Add Drop Box Entry
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+
                     <!-- Reported Items Table (with photo thumbnails) -->
                     <div class="bg-white border border-slate-200 rounded-xl p-5 shadow-sm">
                         <h2 class="text-lg font-bold text-indigo-950 mb-3">Reported Items Queue</h2>
@@ -1160,7 +1271,8 @@
                     <div><strong>Date:</strong> <span id="modalDate">—</span></div>
                     <div><strong>Campus Zone:</strong> <span id="modalZone">—</span></div>
                     <div><strong>Specific Spot:</strong> <span id="modalLocation">—</span></div>
-                    <div class="sm:col-span-2"><strong>Status:</strong> <span id="modalStatus">—</span></div>
+                    <div><strong>Status:</strong> <span id="modalStatus">—</span></div>
+                    <div id="modalBoxCodeWrap" class="hidden"><strong>Drop Box Code:</strong> <span id="modalBoxCode" class="font-mono text-teal-800 font-semibold">—</span></div>
                 </div>
 
                 <div class="mb-3">
@@ -1387,6 +1499,11 @@
                 <div>
                     <label for="editDescription" class="block text-xs font-semibold text-slate-700 mb-1">Public Description <span class="text-red-600">*</span></label>
                     <textarea id="editDescription" rows="3" maxlength="600" required class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"></textarea>
+                </div>
+
+                <div>
+                    <label for="editBoxCode" class="block text-xs font-semibold text-slate-700 mb-1">Drop Box Keypad Code <span class="text-slate-400 font-normal">(Optional)</span></label>
+                    <input type="text" id="editBoxCode" maxlength="16" placeholder="e.g., 1042" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase">
                 </div>
 
                 <!-- Existing & New Photos -->

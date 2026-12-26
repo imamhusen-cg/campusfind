@@ -207,6 +207,9 @@
         const sampleBadge = item.is_sample
             ? `<span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">Sample Record</span>`
             : "";
+        const boxBadge = item.box_code
+            ? `<span class="inline-block text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800">Drop Box #${escapeHtml(item.box_code)}</span>`
+            : "";
 
         const hasPhoto = Array.isArray(item.image_urls) && item.image_urls.length > 0;
         const photoHtml = hasPhoto
@@ -229,6 +232,7 @@
                             <span class="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full ${typeBadge}">${typeLabel}</span>
                             <span class="inline-block text-xs font-semibold px-2.5 py-0.5 rounded-full ${statusBadge}">${escapeHtml(item.status)}</span>
                             ${sampleBadge}
+                            ${boxBadge}
                         </div>
                         <span class="text-xs font-mono text-slate-500">${escapeHtml(item.reference_code)}</span>
                     </div>
@@ -529,6 +533,7 @@
         $("#editZone").value = item.location_zone;
         $("#editLocation").value = item.location;
         $("#editDescription").value = item.description;
+        $("#editBoxCode").value = item.box_code || "";
 
         renderEditPhotos();
         $("#editReportModal").classList.remove("hidden");
@@ -644,6 +649,7 @@
             fd.append("location_zone", zone);
             fd.append("location", loc);
             fd.append("description", desc);
+            fd.append("box_code", $("#editBoxCode").value.trim().toUpperCase());
             fd.append("remove_images", JSON.stringify(state.editRemovedPhotos));
             state.editNewFiles.forEach((f) => fd.append("images", f));
 
@@ -941,6 +947,7 @@
             const description = $("#reportDescription").value.trim();
             const privateNotes = $("#reportPrivateNotes").value.trim();
             const contactInfo = $("#reportContact").value.trim();
+            const boxCode = $("#reportBoxCode").value.trim().toUpperCase();
 
             const clientErrors = {};
             if (!["lost", "found"].includes(reportType)) {
@@ -985,6 +992,7 @@
             formData.append("description", description);
             formData.append("private_notes", privateNotes);
             formData.append("contact_info", contactInfo);
+            formData.append("box_code", boxCode);
             state.selectedFiles.forEach((file) => formData.append("images", file));
 
             submitBtn.disabled = true;
@@ -1112,6 +1120,12 @@
             $("#modalLocation").textContent = item.location;
             $("#modalStatus").textContent = item.status;
             $("#modalDescription").textContent = item.description;
+            if (item.box_code) {
+                $("#modalBoxCode").textContent = `#${item.box_code}`;
+                $("#modalBoxCodeWrap").classList.remove("hidden");
+            } else {
+                $("#modalBoxCodeWrap").classList.add("hidden");
+            }
 
             renderModalGallery(item.image_urls, item.title);
 
@@ -2351,6 +2365,7 @@
                         <td class="py-2.5 px-2.5">
                             <span class="font-semibold text-indigo-950">${escapeHtml(item.title)}</span>
                             ${item.is_sample ? '<span class="ml-1 inline-block text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">Sample</span>' : ""}
+                            ${item.box_code ? `<span class="ml-1 inline-block text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800">Box #${escapeHtml(item.box_code)}</span>` : ""}
                         </td>
                         <td class="py-2.5 px-2.5"><span class="inline-block text-xs font-semibold px-2 py-0.5 rounded-full ${typeBadge}">${item.report_type === "found" ? "Found" : "Lost"}</span></td>
                         <td class="py-2.5 px-2.5 text-slate-600">${escapeHtml(item.category)}</td>
@@ -2529,6 +2544,41 @@
         $("#adminMarkReadBtn").addEventListener("click", async () => {
             await apiRequest("/api/admin/notifications/read", { method: "POST" });
             await loadAdminDashboardData();
+        });
+
+        $("#adminDropBoxForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const errBox = $("#adminDropBoxErr");
+            const btn = $("#dbSubmitBtn");
+            errBox.classList.add("hidden");
+
+            const payload = {
+                report_type: $("#dbType").value,
+                box_code: $("#dbBoxCode").value.trim().toUpperCase(),
+                title: $("#dbTitle").value.trim(),
+                category: $("#dbCategory").value,
+                location_zone: $("#dbZone").value,
+                location: $("#dbLocation").value.trim(),
+                description: $("#dbDescription").value.trim(),
+            };
+
+            btn.disabled = true;
+            btn.textContent = "Logging...";
+            try {
+                const res = await apiRequest("/api/admin/dropbox-entry", {
+                    method: "POST",
+                    body: JSON.stringify(payload),
+                });
+                $("#adminDropBoxForm").reset();
+                showToast(res.message, "success");
+                await loadAdminDashboardData();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.classList.remove("hidden");
+            } finally {
+                btn.disabled = false;
+                btn.textContent = "Add Drop Box Entry";
+            }
         });
     }
 

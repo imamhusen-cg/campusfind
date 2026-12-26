@@ -165,6 +165,7 @@ def serialize_public_item(row):
         "location_zone": row["location_zone"],
         "description": row["description"],
         "image_urls": [format_image_url(name) for name in filenames],
+        "box_code": row["box_code"] or "",
         "status": row["status"],
         "has_owner_account": bool(row["reporter_user_id"]),
         "is_sample": bool(row["is_sample"]),
@@ -758,9 +759,9 @@ def list_items():
     if search_q:
         like_term = f"%{search_q}%"
         clauses.append(
-            "(title LIKE ? OR description LIKE ? OR location LIKE ? OR location_zone LIKE ? OR reference_code LIKE ?)"
+            "(title LIKE ? OR description LIKE ? OR location LIKE ? OR location_zone LIKE ? OR reference_code LIKE ? OR box_code LIKE ?)"
         )
-        params.extend([like_term, like_term, like_term, like_term, like_term])
+        params.extend([like_term, like_term, like_term, like_term, like_term, like_term])
 
     if report_type in ("lost", "found"):
         clauses.append("report_type = ?")
@@ -870,6 +871,7 @@ def update_user_item(item_id):
         description = (payload.get("description") or item["description"]).strip()
         private_notes = (payload.get("private_notes") if "private_notes" in payload else item["private_notes"] or "").strip()
         contact_info = (payload.get("contact_info") if "contact_info" in payload else item["contact_info"] or "").strip()
+        box_code = (payload.get("box_code") if "box_code" in payload else item["box_code"] or "").strip().upper()
 
         errors = {}
         if len(title) < 3 or len(title) > 100:
@@ -887,6 +889,8 @@ def update_user_item(item_id):
             errors["location"] = "Approximate location must be between 3 and 120 characters."
         if len(description) < 10 or len(description) > 600:
             errors["description"] = "Public description must be between 10 and 600 characters."
+        if box_code and not re.match(r"^[A-Z0-9\-]{1,16}$", box_code):
+            errors["box_code"] = "Drop Box code may use only letters A-Z, numbers 0-9, and dashes (max 16)."
         if errors:
             return jsonify({"error": "Validation failed.", "fields": errors}), 400
 
@@ -920,7 +924,7 @@ def update_user_item(item_id):
             UPDATE items
             SET title = ?, category = ?, item_date = ?, location_zone = ?,
                 location = ?, description = ?, private_notes = ?, contact_info = ?,
-                image_paths = ?
+                box_code = ?, image_paths = ?
             WHERE id = ? AND reporter_user_id = ?
             """,
             (
@@ -932,6 +936,7 @@ def update_user_item(item_id):
                 description,
                 private_notes,
                 contact_info,
+                box_code,
                 json.dumps(final_paths),
                 item_id,
                 uid,
@@ -1111,6 +1116,7 @@ def create_item():
     description = (payload.get("description") or "").strip()
     private_notes = (payload.get("private_notes") or "").strip()
     contact_info = (payload.get("contact_info") or "").strip()
+    box_code = (payload.get("box_code") or "").strip().upper()
 
     errors = {}
 
@@ -1144,6 +1150,8 @@ def create_item():
         errors["private_notes"] = "Private identifying details must be 400 characters or fewer."
     if len(contact_info) > 150:
         errors["contact_info"] = "Contact method must be 150 characters or fewer."
+    if box_code and not re.match(r"^[A-Z0-9\-]{1,16}$", box_code):
+        errors["box_code"] = "Drop Box keypad code may use only letters, numbers, and dashes (max 16)."
 
     if errors:
         return jsonify({"error": "Validation failed.", "fields": errors}), 400
@@ -1184,8 +1192,8 @@ def create_item():
             INSERT INTO items (
                 reference_code, report_type, title, category, item_date,
                 location, location_zone, description, private_notes, contact_info,
-                image_paths, status, reporter_user_id, is_sample, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, 0, ?)
+                box_code, image_paths, status, reporter_user_id, is_sample, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, 0, ?)
             """,
             (
                 reference_code,
@@ -1198,6 +1206,7 @@ def create_item():
                 description,
                 private_notes,
                 contact_info,
+                box_code,
                 json.dumps(saved_filenames),
                 reporter_user_id,
                 created_at,
@@ -1742,8 +1751,8 @@ def admin_list_items():
         params.append(type_filter)
     if search_q:
         like_term = f"%{search_q}%"
-        clauses.append("(title LIKE ? OR reference_code LIKE ? OR location LIKE ?)")
-        params.extend([like_term, like_term, like_term])
+        clauses.append("(title LIKE ? OR reference_code LIKE ? OR location LIKE ? OR box_code LIKE ?)")
+        params.extend([like_term, like_term, like_term, like_term])
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
@@ -1759,6 +1768,78 @@ def admin_list_items():
             item["image_urls"] = [format_image_url(name) for name in parse_image_paths(r["image_paths"])]
             items.append(item)
         return jsonify({"items": items})
+    finally:
+        conn.close()
+
+
+@app.route("/api/admin/dropbox-entry", methods=["POST"])
+@admin_required
+def admin_create_dropbox_entry():
+    """
+    Allow authorized staff to manually log a physical CamFind Drop Box note
+    (with its 4x4 keypad code) directly onto the portal as an Approved report.
+    """
+    payload = request.get_json(silent=True) or {}
+    report_type = (payload.get("report_type") or "").strip().lower()
+    box_code = (payload.get("box_code") or "").strip().upper()
+    title = (payload.get("title") or "").strip()
+    category = (payload.get("category") or "").strip()
+    location_zone = (payload.get("location_zone") or "Main Academic Block").strip()
+    location = (payload.get("location") or "").strip()
+    description = (payload.get("description") or "").strip()
+    item_date = (payload.get("item_date") or date.today().isoformat()).strip()
+
+    if report_type not in ("lost", "found"):
+        return jsonify({"error": "Select Lost (Red LED) or Found (Green LED)."}), 400
+    if not box_code or not re.match(r"^[A-Z0-9\-]{1,16}$", box_code):
+        return jsonify({"error": "Enter a valid Drop Box keypad code (1-16 chars, e.g. 1042)."}), 400
+    if len(title) < 3 or len(title) > 100:
+        return jsonify({"error": "Item name must be 3-100 characters."}), 400
+    if category not in ALLOWED_CATEGORIES:
+        return jsonify({"error": "Please select a valid category."}), 400
+    if location_zone not in set(CAMPUS_LOCATION_OPTIONS):
+        location_zone = "Main Academic Block"
+    if len(location) < 3 or len(location) > 120:
+        return jsonify({"error": "Approximate location must be 3-120 characters."}), 400
+    if len(description) < 10 or len(description) > 600:
+        return jsonify({"error": "Description must be 10-600 characters."}), 400
+
+    conn = get_db_connection()
+    try:
+        ref_code = generate_reference_code(conn, "CF", "items", "reference_code")
+        now_iso = datetime.now().isoformat()
+        new_id = insert_returning_id(
+            conn,
+            """
+            INSERT INTO items (
+                reference_code, report_type, title, category, item_date,
+                location, location_zone, description, private_notes, contact_info,
+                box_code, image_paths, status, reporter_user_id, is_sample, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'Approved', NULL, 0, ?)
+            """,
+            (
+                ref_code,
+                report_type,
+                title,
+                category,
+                item_date,
+                location,
+                location_zone,
+                description,
+                f"Logged manually from physical CamFind Drop Box (Keypad Code #{box_code}).",
+                "Logged at Social Welfare Desk from Drop Box",
+                box_code,
+                now_iso,
+            ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM items WHERE id = ?", (new_id,)).fetchone()
+        return jsonify(
+            {
+                "message": f"Drop Box entry #{box_code} logged as {ref_code}.",
+                "item": serialize_public_item(row),
+            }
+        ), 201
     finally:
         conn.close()
 
