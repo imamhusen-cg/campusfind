@@ -252,6 +252,11 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/hardware-guide")
+def hardware_guide():
+    return render_template("hardware_guide.html")
+
+
 @app.route("/uploads/<filename>")
 def serve_uploaded_image(filename):
     if not SAFE_FILENAME_REGEX.match(filename):
