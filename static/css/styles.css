@@ -77,7 +77,7 @@ textarea {
     border-color: #a5b4fc;
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 767px) {
     .nav-links-row {
         flex-direction: column;
         align-items: stretch;
@@ -88,4 +88,9 @@ textarea {
         justify-content: flex-start;
         width: 100%;
     }
+}
+
+.drop-zone-active {
+    border-color: #312e81;
+    background-color: #eef2ff;
 }

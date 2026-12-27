@@ -74,7 +74,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // Navigation (3 Clean Tabs)
+    // Navigation (SPA Tabs; External links like /hardware-guide work naturally)
     // -----------------------------------------------------------------------
     function navigateTo(view) {
         const valid = ["home", "browse", "report"];
@@ -82,7 +82,7 @@
         state.currentView = target;
 
         $$(".view-section").forEach((s) => s.classList.toggle("hidden", s.id !== `view-${target}`));
-        $$(".nav-link").forEach((a) => a.classList.toggle("active", a.dataset.nav === target));
+        $$(".nav-link[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === target));
 
         $("#mainNav").classList.add("hidden");
         $("#mainNav").classList.remove("flex");
@@ -149,6 +149,19 @@
         }
     }
 
+    async function checkBackendHealth() {
+        try {
+            const health = await apiRequest("/api/health");
+            const badge = $("#portalDbBadge");
+            if (badge) {
+                badge.textContent = `${health.database.toUpperCase()} Connected (${health.items_count} items)`;
+            }
+        } catch (err) {
+            const badge = $("#portalDbBadge");
+            if (badge) badge.textContent = "Offline";
+        }
+    }
+
     function setupHardwareControls() {
         $("#liveHardwareViewBtn").addEventListener("click", () => {
             if (state.latestEvent && state.latestEvent.item_id) {
@@ -185,19 +198,19 @@
                     .map((r) => {
                         if (r.pickup_code) {
                             return `
-                                <div class="bg-emerald-900/60 border border-emerald-400/50 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
+                                <div class="bg-emerald-900/70 border border-emerald-400/60 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
                                     <div>
                                         <span class="font-bold text-emerald-300">MATCH FOUND!</span>
                                         <span>${escapeHtml(r.title)} (${escapeHtml(r.reference_code)}) matched ${escapeHtml(r.matched_found_ref || "")}.</span>
                                     </div>
-                                    <div class="bg-white text-indigo-950 px-3 py-1 rounded font-mono font-bold text-sm">
+                                    <div class="bg-white text-indigo-950 px-3 py-1 rounded-lg font-mono font-bold text-sm shadow-sm">
                                         Pickup Code: ${escapeHtml(r.pickup_code)}
                                     </div>
                                 </div>
                             `;
                         }
                         return `
-                            <div class="bg-indigo-900/60 border border-indigo-700 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                            <div class="bg-indigo-900/70 border border-indigo-700 rounded-xl p-2.5 flex items-center justify-between gap-2">
                                 <span>${escapeHtml(r.title)} (${escapeHtml(r.reference_code)})</span>
                                 <span class="px-2 py-0.5 rounded bg-indigo-800 text-indigo-100">${escapeHtml(r.status)}</span>
                             </div>
@@ -286,7 +299,7 @@
 
         const hasPhoto = item.image_urls && item.image_urls.length > 0;
         const photoHtml = hasPhoto
-            ? `<img src="${escapeHtml(item.image_urls[0])}" alt="${escapeHtml(item.title)}" class="w-full h-full object-cover">`
+            ? `<img src="${escapeHtml(item.image_urls[0])}" alt="${escapeHtml(item.title)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-300">`
             : placeholderSvg(item.box_code ? `Box #${item.box_code}` : "No photo");
 
         let actionLabel = "View Details &rarr;";
@@ -297,7 +310,7 @@
         }
 
         return `
-            <article class="item-card-btn cursor-pointer bg-white border border-slate-200 hover:border-indigo-300 rounded-xl overflow-hidden shadow-sm hover:shadow-md transition flex flex-col" data-id="${item.id}">
+            <article class="group item-card-btn cursor-pointer bg-white border border-slate-200 hover:border-indigo-300 rounded-xl overflow-hidden shadow-sm hover:shadow-md hover:-translate-y-0.5 transition flex flex-col" data-id="${item.id}">
                 <div class="h-44 bg-slate-100 border-b border-slate-200 overflow-hidden">${photoHtml}</div>
                 <div class="p-4 flex flex-col gap-2 flex-1">
                     <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -311,8 +324,9 @@
                     <h3 class="text-base font-bold text-indigo-950">${escapeHtml(item.title)}</h3>
                     <p class="text-xs text-slate-600">${escapeHtml(item.category)} &bull; <span class="text-teal-700 font-medium">Zone Hidden</span></p>
                     <p class="text-sm text-slate-700 line-clamp-2">${escapeHtml(item.description)}</p>
-                    <div class="mt-auto pt-2.5 border-t border-slate-100">
+                    <div class="mt-auto pt-2.5 border-t border-slate-100 flex items-center justify-between">
                         <span class="text-xs font-semibold text-indigo-900">${actionLabel}</span>
+                        <span class="text-[11px] text-slate-400">${escapeHtml(item.item_date)}</span>
                     </div>
                 </div>
             </article>
@@ -350,15 +364,18 @@
         const q = $("#searchInput").value.trim();
         const type = $("#filterType").value;
         const cat = $("#filterCategory").value;
+        const status = $("#filterStatus").value;
         if (q) params.set("q", q);
         if (type) params.set("type", type);
         if (cat) params.set("category", cat);
+        if (status) params.set("status", status);
 
         try {
             const data = await apiRequest(`/api/items?${params.toString()}`);
             const items = data.items || [];
             const grid = $("#browseItemsGrid");
             const empty = $("#browseEmpty");
+            $("#browseResultCount").textContent = `Showing ${items.length} item${items.length === 1 ? "" : "s"}`;
 
             if (!items.length) {
                 grid.innerHTML = "";
@@ -380,14 +397,50 @@
         });
         $("#filterType").addEventListener("change", loadBrowse);
         $("#filterCategory").addEventListener("change", loadBrowse);
+        $("#filterStatus").addEventListener("change", loadBrowse);
+        $("#clearFiltersBtn").addEventListener("click", () => {
+            $("#searchInput").value = "";
+            $("#filterType").value = "";
+            $("#filterCategory").value = "";
+            $("#filterStatus").value = "";
+            loadBrowse();
+        });
     }
 
     // -----------------------------------------------------------------------
-    // Report Online Form (with Hidden Zone & Roll No. for Lost)
+    // Report Online Form (with Hidden Zone, Roll No. & Drag-Drop Photos)
     // -----------------------------------------------------------------------
-    function toggleRollField() {
+    function updateTypeCards() {
         const type = document.querySelector('input[name="report_type"]:checked').value;
         $("#reportRollWrap").classList.toggle("hidden", type !== "lost");
+        $("#typeLabelLost").className =
+            type === "lost"
+                ? "flex items-center gap-2 px-3 py-2.5 border-2 border-red-400 rounded-lg cursor-pointer bg-red-50/70 transition"
+                : "flex items-center gap-2 px-3 py-2.5 border border-slate-300 rounded-lg cursor-pointer bg-slate-50 transition";
+        $("#typeLabelFound").className =
+            type === "found"
+                ? "flex items-center gap-2 px-3 py-2.5 border-2 border-teal-500 rounded-lg cursor-pointer bg-teal-50/70 transition"
+                : "flex items-center gap-2 px-3 py-2.5 border border-slate-300 rounded-lg cursor-pointer bg-slate-50 transition";
+    }
+
+    function addSelectedFiles(fileList) {
+        const errBox = $("#photoErrorBox");
+        errBox.classList.add("hidden");
+        for (const f of Array.from(fileList || [])) {
+            if (state.selectedFiles.length >= MAX_IMAGES) {
+                errBox.textContent = "Max 3 photos per report.";
+                errBox.classList.remove("hidden");
+                break;
+            }
+            const ext = (f.name.split(".").pop() || "").toLowerCase();
+            if (!ALLOWED_EXTS.has(ext) || f.size > MAX_IMAGE_BYTES) {
+                errBox.textContent = "Use JPG/PNG/WebP images under 5 MB.";
+                errBox.classList.remove("hidden");
+            } else {
+                state.selectedFiles.push(f);
+            }
+        }
+        renderPhotoPreviews();
     }
 
     function renderPhotoPreviews() {
@@ -415,34 +468,30 @@
     }
 
     function setupReportForm() {
-        $$('input[name="report_type"]').forEach((r) => r.addEventListener("change", toggleRollField));
-        toggleRollField();
+        $$('input[name="report_type"]').forEach((r) => r.addEventListener("change", updateTypeCards));
+        updateTypeCards();
 
         $("#choosePhotosBtn").addEventListener("click", () => $("#reportImagesInput").click());
         $("#reportImagesInput").addEventListener("change", (e) => {
-            const errBox = $("#photoErrorBox");
-            errBox.classList.add("hidden");
-            for (const f of Array.from(e.target.files || [])) {
-                if (state.selectedFiles.length >= MAX_IMAGES) {
-                    errBox.textContent = "Max 3 photos per report.";
-                    errBox.classList.remove("hidden");
-                    break;
-                }
-                const ext = (f.name.split(".").pop() || "").toLowerCase();
-                if (!ALLOWED_EXTS.has(ext) || f.size > MAX_IMAGE_BYTES) {
-                    errBox.textContent = "Use JPG/PNG/WebP images under 5 MB.";
-                    errBox.classList.remove("hidden");
-                } else {
-                    state.selectedFiles.push(f);
-                }
-            }
+            addSelectedFiles(e.target.files);
             e.target.value = "";
-            renderPhotoPreviews();
+        });
+
+        const dropZone = $("#photoDropZone");
+        dropZone.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            dropZone.classList.add("drop-zone-active");
+        });
+        dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drop-zone-active"));
+        dropZone.addEventListener("drop", (e) => {
+            e.preventDefault();
+            dropZone.classList.remove("drop-zone-active");
+            addSelectedFiles(e.dataTransfer.files);
         });
 
         $("#submitAnotherBtn").addEventListener("click", () => {
             $("#reportForm").reset();
-            toggleRollField();
+            updateTypeCards();
             state.selectedFiles = [];
             renderPhotoPreviews();
             $("#reportForm").classList.remove("hidden");
@@ -494,7 +543,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // Item Modal & Hidden-Zone Anti-Cheat Claim
+    // Item Modal, Multi-Photo Switcher & Hidden-Zone Anti-Cheat Claim
     // -----------------------------------------------------------------------
     async function openItemModal(itemId) {
         state.activeModalItemId = itemId;
@@ -506,6 +555,8 @@
         $("#modalClaimSection").classList.add("hidden");
         $("#modalLockedNotice").classList.add("hidden");
         $("#modalMatchedNotice").classList.add("hidden");
+        $("#modalAttemptHint").classList.add("hidden");
+        $("#modalThumbnails").classList.add("hidden");
 
         try {
             const data = await apiRequest(`/api/items/${itemId}`);
@@ -527,9 +578,37 @@
             $("#modalStatus").textContent = item.status;
             $("#modalDescription").textContent = item.description;
 
-            $("#modalMainImageWrap").innerHTML = item.image_urls && item.image_urls.length
-                ? `<img src="${escapeHtml(item.image_urls[0])}" alt="${escapeHtml(item.title)}" class="w-full h-full object-contain">`
+            const urls = item.image_urls || [];
+            $("#modalMainImageWrap").innerHTML = urls.length
+                ? `<img id="modalMainImg" src="${escapeHtml(urls[0])}" alt="${escapeHtml(item.title)}" class="w-full h-full object-contain">`
                 : placeholderSvg(item.box_code ? `Box #${item.box_code}` : "No photo");
+
+            if (urls.length > 1) {
+                const thumbs = $("#modalThumbnails");
+                thumbs.classList.remove("hidden");
+                thumbs.innerHTML = urls
+                    .map((u, idx) => `
+                        <button type="button" class="modal-thumb border-2 ${idx === 0 ? "border-indigo-900" : "border-slate-200"} rounded-lg overflow-hidden w-16 h-12 shrink-0" data-url="${escapeHtml(u)}">
+                            <img src="${escapeHtml(u)}" alt="Thumb ${idx + 1}" class="w-full h-full object-cover">
+                        </button>
+                    `)
+                    .join("");
+                thumbs.querySelectorAll(".modal-thumb").forEach((btn) => {
+                    btn.addEventListener("click", () => {
+                        $("#modalMainImg").src = btn.dataset.url;
+                        thumbs.querySelectorAll(".modal-thumb").forEach((b) => {
+                            b.classList.toggle("border-indigo-900", b === btn);
+                            b.classList.toggle("border-slate-200", b !== btn);
+                        });
+                    });
+                });
+            }
+
+            if (item.failed_attempts === 1 && item.status === "Active") {
+                const hint = $("#modalAttemptHint");
+                hint.textContent = "Security Warning: 1 incorrect campus zone attempt has already been logged on this item. 1 attempt remains before lock.";
+                hint.classList.remove("hidden");
+            }
 
             if (item.status === "Locked") {
                 $("#modalLockedNotice").classList.remove("hidden");
@@ -568,6 +647,7 @@
                 $("#claimPickupCode").textContent = res.pickup_code;
                 $("#claimSuccessBox").classList.remove("hidden");
                 $("#claimForm").classList.add("hidden");
+                $("#modalAttemptHint").classList.add("hidden");
                 $("#modalStatus").textContent = "Ready for Pickup";
                 showToast(`Verified! Pickup Code: ${res.pickup_code}`, "success");
                 if (state.currentView === "browse") loadBrowse();
@@ -577,6 +657,7 @@
                 errBox.classList.remove("hidden");
                 if (err.message.toLowerCase().includes("locked")) {
                     $("#claimForm").classList.add("hidden");
+                    $("#modalAttemptHint").classList.add("hidden");
                     $("#modalLockedNotice").classList.remove("hidden");
                     $("#modalStatus").textContent = "Locked";
                     if (state.currentView === "browse") loadBrowse();
@@ -599,6 +680,7 @@
         const hash = window.location.hash.replace("#", "");
         navigateTo(hash || "home");
 
+        checkBackendHealth();
         pollHardwareBox();
         setInterval(pollHardwareBox, 2000);
     }

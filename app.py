@@ -285,10 +285,16 @@ def serve_uploaded_image(filename):
 @app.route("/api/health", methods=["GET"])
 def health_check():
     on_vercel = bool(os.environ.get("VERCEL"))
+    conn = get_db_connection()
+    try:
+        cnt = conn.execute("SELECT COUNT(*) AS cnt FROM items").fetchone()["cnt"]
+    finally:
+        conn.close()
     return jsonify(
         {
             "status": "ok",
             "database": "postgresql" if IS_POSTGRES else "sqlite",
+            "items_count": cnt,
             "persistent_cloud": IS_POSTGRES or (not on_vercel),
             "ephemeral_warning": on_vercel and not IS_POSTGRES,
         }
@@ -557,6 +563,7 @@ def list_items():
     search_q = (request.args.get("q") or "").strip()
     report_type = (request.args.get("type") or "").strip().lower()
     category = (request.args.get("category") or "").strip()
+    status_filter = (request.args.get("status") or "").strip()
     limit_param = request.args.get("limit", type=int)
 
     clauses = []
@@ -573,6 +580,9 @@ def list_items():
     if category and category in ALLOWED_CATEGORIES:
         clauses.append("category = ?")
         params.append(category)
+    if status_filter in ("Active", "Match Found", "Ready for Pickup", "Returned", "Locked"):
+        clauses.append("status = ?")
+        params.append(status_filter)
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     limit_sql = f"LIMIT {max(1, min(limit_param, 100))}" if limit_param else ""

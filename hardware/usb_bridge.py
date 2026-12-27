@@ -1,11 +1,12 @@
 """
 usb_bridge.py - 2-Way USB Bridge between Arduino CamFind Box and CamFind Website.
 
-1. DROP|FOUND|<item>|<zone>        -> Calls POST /api/hardware/drop
-   Replies "MATCH|Owner Notified\n" if auto-matched, else "OK|<ref_code>\n"
-2. DROP|LOST|<item>|<zone>|<roll>  -> Calls POST /api/hardware/drop
-   Replies "MATCH|Code:<pickup_code>\n" if auto-matched, else "OK|<ref_code>\n"
-3. VERIFY|<pickup_code>            -> Calls POST /api/hardware/verify-pickup
+1. Checks GET /api/health on startup so you immediately know the portal is reachable.
+2. DROP|FOUND|<item>|<zone>        -> Calls POST /api/hardware/drop
+   Replies "MATCH|Owner Notified\n" or "OK|<ref_code>\n"
+3. DROP|LOST|<item>|<zone>|<roll>  -> Calls POST /api/hardware/drop
+   Replies "MATCH|Code:<pickup_code>\n" or "OK|<ref_code>\n"
+4. VERIFY|<pickup_code>            -> Calls POST /api/hardware/verify-pickup
    Replies "OK|<title>\n" or "FAIL\n" back to Arduino!
 """
 
@@ -32,6 +33,19 @@ def find_arduino_port():
         if "arduino" in desc or "ch340" in desc or "usb" in desc:
             return p.device
     return ports[0].device
+
+
+def check_portal_health(base_url):
+    url = f"{base_url.rstrip('/')}/api/health"
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            print(f"[OK] Portal reachable at {base_url} (db: {data.get('database')}, items: {data.get('items_count', '?')})")
+            return True
+    except Exception as exc:
+        print(f"[WARN] Could not reach portal at {url}: {exc}")
+        print("       Make sure 'python app.py' is running (or pass --url https://campusfind-jade-nu.vercel.app).")
+        return False
 
 
 def post_json(url, payload):
@@ -107,6 +121,8 @@ def main():
     parser.add_argument("--baud", type=int, default=9600)
     parser.add_argument("--url", default="http://127.0.0.1:5000", help="CamFind website URL")
     args = parser.parse_args()
+
+    check_portal_health(args.url)
 
     port = args.port or find_arduino_port()
     if not port:

@@ -1,22 +1,16 @@
 /*
- * camfind_box.ino - 2-Way Arduino Uno sketch for CamFind (Hidden-Zone Auto-Match Box)
+ * camfind_box.ino - Enhanced 2-Way Arduino Uno sketch for CamFind Drop Box
  *
- * Wiring (unchanged):
+ * Wiring:
  * - 16x2 LCD: RS=12, E=11, D4=10, D5=9, D6=8, D7=7 (+ 10kOhm Pot on V0)
  * - 4x4 Keypad: Rows = 6, 5, 4, 3 | Cols = 2, A0, A1, A2
  * - Buttons: Red LOST = A3, Green FOUND = A4 (internal INPUT_PULLUP)
  * - LEDs (with 220Ohm resistors): Red = A5, Green = 13
  *
  * 3 Modes:
- * 1. Green FOUND button (Found Man):
- *    Item (1-5) -> Hidden Zone (1-5) -> # -> Sends "DROP|FOUND|<item>|<zone>"
- * 2. Red LOST button (Lost Man):
- *    Item (1-5) -> Hidden Zone (1-5) -> Roll No. (3-6 digits) + # -> Sends "DROP|LOST|<item>|<zone>|<roll>"
- * 3. Press 'C' on Keypad (Claim Pickup):
- *    4-digit Pickup Code + # -> Sends "VERIFY|<code>" -> Green LED if valid!
- *
- * Campus Zones (1-5):
- *   1 = Main Library | 2 = Central Canteen | 3 = Main Block | 4 = Computer Lab | 5 = Classroom
+ * 1. Green FOUND button: Item (1-5) -> Hidden Zone (1-5) -> #
+ * 2. Red LOST button:    Item (1-5) -> Hidden Zone (1-5) -> Roll No. (3-8 chars) -> #
+ * 3. Press 'C' key:      4-digit Pickup Code -> # -> Green LED if valid!
  */
 
 #include <LiquidCrystal.h>
@@ -48,6 +42,24 @@ String itemCode = "";
 String zoneCode = "";
 String inputBuf = "";
 
+String zoneLabel(String code) {
+  if (code == "1") return "1:Library";
+  if (code == "2") return "2:Canteen";
+  if (code == "3") return "3:Main Blk";
+  if (code == "4") return "4:Lab";
+  if (code == "5") return "5:Classroom";
+  return code;
+}
+
+void showNotice(String line1, String line2, unsigned long waitMs) {
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print(line1);
+  lcd.setCursor(0, 1);
+  lcd.print(line2);
+  delay(waitMs);
+}
+
 void showWelcome() {
   mode = "";
   step = 0;
@@ -77,16 +89,18 @@ void showStepPrompt() {
     lcd.setCursor(0, 0);
     lcd.print(mode + ": Item 1-5");
     lcd.setCursor(0, 1);
-    lcd.print("1Pn 2El 3Bt 4ID");
+    lcd.print("1Pn2Tc3Bt4ID 5Ot");
   } else if (step == 2) {
     lcd.setCursor(0, 0);
     if (mode == "FOUND" && zoneCode.length() > 0) {
-      lcd.print("Zone:" + zoneCode + " Press #");
+      lcd.print("Zone:" + zoneLabel(zoneCode));
+      lcd.setCursor(0, 1);
+      lcd.print("#=Send | *=Back");
     } else {
       lcd.print("Zone? 1Lb 2Cn");
+      lcd.setCursor(0, 1);
+      lcd.print("3Mn 4Lab 5Cls");
     }
-    lcd.setCursor(0, 1);
-    lcd.print("3Mn 4Lab 5Cls");
   } else if (step == 3) {
     lcd.setCursor(0, 0);
     lcd.print("Roll No. + #");
@@ -112,33 +126,21 @@ void handleDropResponse() {
   lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print("Syncing Portal..");
-  String reply = readSerialReply(4000);
+  String reply = readSerialReply(4500);
 
-  lcd.clear();
   if (reply.startsWith("MATCH|")) {
     String detail = reply.substring(6);
     if (detail.length() > 16) detail = detail.substring(0, 16);
     digitalWrite(LED_GREEN, HIGH);
     digitalWrite(LED_RED, LOW);
-    lcd.setCursor(0, 0);
-    lcd.print("MATCH FOUND!");
-    lcd.setCursor(0, 1);
-    lcd.print(detail);
-    delay(4500);
+    showNotice("MATCH FOUND!", detail, 4500);
   } else if (reply.startsWith("OK|")) {
     String ref = reply.substring(3);
     if (ref.length() > 16) ref = ref.substring(0, 16);
-    lcd.setCursor(0, 0);
-    lcd.print(mode + " PUBLISHED!");
-    lcd.setCursor(0, 1);
-    lcd.print(ref);
-    delay(2800);
+    showNotice(mode + " PUBLISHED!", ref, 2800);
   } else {
-    lcd.setCursor(0, 0);
-    lcd.print(mode + " SENT!");
-    lcd.setCursor(0, 1);
-    lcd.print("Check Website");
-    delay(2500);
+    digitalWrite(LED_RED, HIGH);
+    showNotice("PORTAL OFFLINE?", "Check USB Bridge", 2500);
   }
   showWelcome();
 }
@@ -147,27 +149,18 @@ void handleVerifyResponse() {
   lcd.clear();
   lcd.setCursor(0, 0);
   lcd.print("Checking code...");
-  String reply = readSerialReply(4000);
+  String reply = readSerialReply(4500);
 
-  lcd.clear();
   if (reply.startsWith("OK|")) {
     String itemName = reply.substring(3);
     if (itemName.length() > 16) itemName = itemName.substring(0, 16);
     digitalWrite(LED_GREEN, HIGH);
     digitalWrite(LED_RED, LOW);
-    lcd.setCursor(0, 0);
-    lcd.print("VALID! TAKE ITEM");
-    lcd.setCursor(0, 1);
-    lcd.print(itemName);
-    delay(4000);
+    showNotice("VALID! TAKE ITEM", itemName, 4000);
   } else {
     digitalWrite(LED_RED, HIGH);
     digitalWrite(LED_GREEN, LOW);
-    lcd.setCursor(0, 0);
-    lcd.print("INVALID CODE!");
-    lcd.setCursor(0, 1);
-    lcd.print("Check & try C");
-    delay(3000);
+    showNotice("INVALID CODE!", "Check & try C", 3000);
   }
   showWelcome();
 }
@@ -185,33 +178,38 @@ void setup() {
 
 void loop() {
   if (digitalRead(BTN_LOST) == LOW) {
-    mode = "LOST";
-    step = 1;
-    itemCode = "";
-    zoneCode = "";
-    inputBuf = "";
-    digitalWrite(LED_RED, HIGH);
-    digitalWrite(LED_GREEN, LOW);
-    showStepPrompt();
-    delay(250);
+    delay(40);
+    if (digitalRead(BTN_LOST) == LOW) {
+      mode = "LOST";
+      step = 1;
+      itemCode = "";
+      zoneCode = "";
+      inputBuf = "";
+      digitalWrite(LED_RED, HIGH);
+      digitalWrite(LED_GREEN, LOW);
+      showStepPrompt();
+      while (digitalRead(BTN_LOST) == LOW) delay(20);
+    }
   }
 
   if (digitalRead(BTN_FOUND) == LOW) {
-    mode = "FOUND";
-    step = 1;
-    itemCode = "";
-    zoneCode = "";
-    inputBuf = "";
-    digitalWrite(LED_RED, LOW);
-    digitalWrite(LED_GREEN, HIGH);
-    showStepPrompt();
-    delay(250);
+    delay(40);
+    if (digitalRead(BTN_FOUND) == LOW) {
+      mode = "FOUND";
+      step = 1;
+      itemCode = "";
+      zoneCode = "";
+      inputBuf = "";
+      digitalWrite(LED_RED, LOW);
+      digitalWrite(LED_GREEN, HIGH);
+      showStepPrompt();
+      while (digitalRead(BTN_FOUND) == LOW) delay(20);
+    }
   }
 
   char key = keypad.getKey();
   if (!key) return;
 
-  // Press 'C' anytime to enter Pickup Code Verification mode
   if (key == 'C') {
     mode = "COLLECT";
     step = 0;
@@ -223,23 +221,19 @@ void loop() {
   }
 
   if (mode == "") {
-    lcd.clear();
-    lcd.setCursor(0, 0);
-    lcd.print("Press FOUND/LOST");
-    lcd.setCursor(0, 1);
-    lcd.print("or C for Pickup!");
-    delay(1300);
+    showNotice("Press FOUND/LOST", "or C for Pickup!", 1300);
     showWelcome();
     return;
   }
 
-  // '*' clears/goes back
   if (key == '*') {
     if (mode == "COLLECT") {
       if (inputBuf.length() > 0) inputBuf.remove(inputBuf.length() - 1);
       else { showWelcome(); return; }
     } else if (step == 3 && inputBuf.length() > 0) {
       inputBuf.remove(inputBuf.length() - 1);
+    } else if (step == 2 && mode == "FOUND" && zoneCode.length() > 0) {
+      zoneCode = "";
     } else if (step > 1) {
       step--;
       if (step == 1) itemCode = "";
@@ -252,10 +246,13 @@ void loop() {
     return;
   }
 
-  // '#' submits
   if (key == '#') {
     if (mode == "COLLECT") {
-      if (inputBuf.length() == 0) return;
+      if (inputBuf.length() != 4) {
+        showNotice("Enter 4 digits!", "Try again...", 1100);
+        showStepPrompt();
+        return;
+      }
       Serial.println("VERIFY|" + inputBuf);
       handleVerifyResponse();
       return;
@@ -267,7 +264,12 @@ void loop() {
       return;
     }
 
-    if (mode == "LOST" && step == 3 && inputBuf.length() >= 3) {
+    if (mode == "LOST" && step == 3) {
+      if (inputBuf.length() < 3) {
+        showNotice("Need 3+ chars!", "Enter Roll No.", 1100);
+        showStepPrompt();
+        return;
+      }
       Serial.println("DROP|LOST|" + itemCode + "|" + zoneCode + "|" + inputBuf);
       handleDropResponse();
       return;
@@ -275,9 +277,8 @@ void loop() {
     return;
   }
 
-  // Numeric / character inputs per mode & step
   if (mode == "COLLECT") {
-    if (inputBuf.length() < 6 && key >= '0' && key <= '9') {
+    if (inputBuf.length() < 4 && key >= '0' && key <= '9') {
       inputBuf += key;
       showStepPrompt();
     }
