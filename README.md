@@ -1,11 +1,14 @@
-# CamFind — Zero-Admin 2-Way Hardware Drop Box + Web Portal
+# CamFind — Hidden-Zone Auto-Match + 2-Way Hardware Box
 
-A simple, automatic **Hardware + Software** college project connecting an **Arduino Uno Drop Box** directly to a **Flask + SQLite/PostgreSQL** web portal—no manual admin work needed!
+A zero-admin **Hardware + Software** college project connecting an **Arduino Uno Drop Box** directly to a **Flask + SQLite/PostgreSQL** web portal where **both Lost and Found students** can log items safely.
 
-## How the 2-Way Flow Works
-1. **Box → Website (Auto-Publish):** Finder presses **FOUND** + **1–5** (`1=Pen/Stationery`, `2=Electronics`, `3=Bottle`, `4=ID/Keys`, `5=Other`) + **#** on the Arduino Drop Box. The item publishes automatically to **Browse & Claim**.
-2. **Claim Online:** The owner opens **Browse & Claim**, clicks the item, enters a short identifying detail, and immediately receives a **4-digit Pickup Code** (e.g. `4829`).
-3. **Website → Box (Pickup Verification):** Owner enters `4829` on the box (**C** → `4829` → **#**). The Arduino verifies it over USB, lights the **Green LED** (`VALID! TAKE ITEM`), and automatically marks the item **Returned** on the website!
+## How Hidden-Zone Auto-Match Works
+1. **Lost Man (`Red LOST Button` or Website):** Selects Item (`1–5`), Hidden Campus Zone (`1–5`), and Roll No. (`3045`). The Campus Zone stays hidden from public listings.
+2. **Found Man (`Green FOUND Button` or Website):** Selects Item (`1–5`), Hidden Campus Zone (`1–5`), and drops the item in the box.
+3. **Auto-Match or Anti-Cheat Claim:**
+   - If a Lost report and Found item share the same **Category + Hidden Campus Zone**, the portal automatically links them (`Match Found`) and unlocks a **4-digit Pickup Code** for that Roll No.
+   - Otherwise, the owner opens **Browse & Claim**, enters their **Roll No.** and selects the **Hidden Campus Zone** (max **2 attempts** before locking) to get the 4-digit Pickup Code.
+4. **2-Way Box Pickup (`C` Key):** Owner presses **C** → types the 4-digit Pickup Code → **#** on the Arduino box. The **Green LED** lights up (`VALID! TAKE ITEM`) and the website marks the item **Returned**.
 
 ---
 
@@ -26,4 +29,4 @@ Upload `hardware/camfind_box.ino` to your Arduino Uno, keep it plugged in via US
 pip install -r hardware/requirements_hardware.txt
 python hardware/usb_bridge.py
 ```
-*(Or connect directly to your deployed Vercel site: `python hardware/usb_bridge.py --url https://campusfind-jade-nu.vercel.app`)*
+*(Or point directly to your deployed Vercel site: `python hardware/usb_bridge.py --url https://campusfind-jade-nu.vercel.app`)*

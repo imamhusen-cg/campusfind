@@ -1,9 +1,12 @@
 """
 usb_bridge.py - 2-Way USB Bridge between Arduino CamFind Box and CamFind Website.
 
-1. DROP|FOUND|1   -> Calls POST /api/hardware/drop (Auto-publishes item!)
-2. VERIFY|4829    -> Calls POST /api/hardware/verify-pickup
-                     Replies "OK|<title>\n" or "FAIL\n" back to Arduino!
+1. DROP|FOUND|<item>|<zone>        -> Calls POST /api/hardware/drop
+   Replies "MATCH|Owner Notified\n" if auto-matched, else "OK|<ref_code>\n"
+2. DROP|LOST|<item>|<zone>|<roll>  -> Calls POST /api/hardware/drop
+   Replies "MATCH|Code:<pickup_code>\n" if auto-matched, else "OK|<ref_code>\n"
+3. VERIFY|<pickup_code>            -> Calls POST /api/hardware/verify-pickup
+   Replies "OK|<title>\n" or "FAIL\n" back to Arduino!
 """
 
 import argparse
@@ -53,19 +56,34 @@ def post_json(url, payload):
 
 
 def process_serial_line(line, base_url):
-    """Parse DROP|... or VERIFY|... lines from Arduino and return optional serial reply."""
+    """Parse DROP|... or VERIFY|... lines from Arduino and return serial reply."""
     base = base_url.rstrip("/")
     if line.startswith("DROP|"):
-        parts = line.split("|", 2)
-        if len(parts) == 3:
-            report_type = parts[1].strip().lower()
-            preset_code = parts[2].strip().upper()
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) >= 3:
+            report_type = parts[1].lower()
+            preset_code = parts[2].upper()
+            zone_code = parts[3] if len(parts) >= 4 and parts[3] else "1"
+            roll_no = parts[4].upper() if len(parts) >= 5 else ""
+
             status, body = post_json(
                 f"{base}/api/hardware/drop",
-                {"report_type": report_type, "preset_code": preset_code},
+                {
+                    "report_type": report_type,
+                    "preset_code": preset_code,
+                    "zone_code": zone_code,
+                    "roll_no": roll_no,
+                },
             )
-            print(f"[AUTO-PUBLISHED ({status})] {body.get('message') or body.get('error')}")
-        return None
+            print(f"[BOX SYNC ({status})] {body.get('message') or body.get('error')}")
+            if status in (200, 201):
+                if body.get("matched"):
+                    if body.get("pickup_code"):
+                        return f"MATCH|Code:{body['pickup_code']}\n"
+                    return "MATCH|Owner Notified\n"
+                ref = (body.get("item") or {}).get("reference_code", "PUBLISHED")
+                return f"OK|{ref}\n"
+        return "FAIL\n"
 
     if line.startswith("VERIFY|"):
         pickup_code = line.split("|", 1)[1].strip()
@@ -98,7 +116,7 @@ def main():
     print(f"2-Way CamFind Bridge connected on {port} -> {args.url}")
     with serial.Serial(port, args.baud, timeout=1) as ser:
         time.sleep(2)
-        print("Ready! Waiting for DROP or VERIFY signals from the box...")
+        print("Ready! Waiting for DROP (FOUND/LOST) or VERIFY signals from the box...")
         while True:
             raw = ser.readline().decode("utf-8", errors="ignore").strip()
             if not raw:

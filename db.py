@@ -1,5 +1,5 @@
 """
-db.py - Database setup for CamFind (Zero-Admin Hardware Box + Web Portal).
+db.py - Database setup for CamFind (Hidden-Zone Auto-Match + 2-Way Hardware Box).
 
 Supports:
 - SQLite (campusfind.db) locally in VS Code
@@ -25,23 +25,32 @@ else:
     DATABASE_PATH = os.path.join(BASE_DIR, "campusfind.db")
     UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
 
+# Zone keypad mapping (1-5 on hardware keypad) + extra web zones
+HARDWARE_ZONES = {
+    "1": "Main Library",
+    "2": "Central Canteen",
+    "3": "Main Academic Block",
+    "4": "Computer Laboratory",
+    "5": "Classroom Block",
+}
+
 CAMPUS_LOCATION_OPTIONS = [
     "Main Library",
     "Central Canteen",
     "Main Academic Block",
-    "Classroom Block",
     "Computer Laboratory",
+    "Classroom Block",
     "Engineering Workshop",
     "Other Campus Area",
 ]
 
-# Preset 1-5 keypad mapping on the CamFind Hardware Drop Box
+# Item keypad mapping (1-5 on hardware keypad)
 HARDWARE_PRESETS = {
-    "1": ("Pen / Stationery", "Stationery & Books", "Stationery item dropped at the CamFind Box."),
-    "2": ("Calculator / Electronics", "Electronics", "Electronic item dropped at the CamFind Box."),
-    "3": ("Water Bottle", "Bottles & Containers", "Water bottle reported at the CamFind Box."),
-    "4": ("ID Card / Keys", "ID & Cards", "ID card or keys dropped at the CamFind Box."),
-    "5": ("Campus Item", "Other", "Item reported via the CamFind Hardware Box."),
+    "1": ("Pen / Stationery", "Stationery & Books", "Stationery item logged via the CamFind Box."),
+    "2": ("Calculator / Electronics", "Electronics", "Electronic item logged via the CamFind Box."),
+    "3": ("Water Bottle", "Bottles & Containers", "Water bottle logged via the CamFind Box."),
+    "4": ("ID Card / Keys", "ID & Cards", "ID card or keys logged via the CamFind Box."),
+    "5": ("Campus Item", "Other", "Item logged via the CamFind Box."),
 }
 
 
@@ -150,7 +159,7 @@ def init_db():
     pk = "SERIAL PRIMARY KEY" if conn.is_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
     blob_type = "BYTEA" if conn.is_postgres else "BLOB"
 
-    # 1. Items table (pickup_code is hidden from public browse API)
+    # 1. Items table (location_zone, roll_no, and pickup_code are hidden from public listings)
     conn.execute(
         f"""
         CREATE TABLE IF NOT EXISTS items (
@@ -161,13 +170,16 @@ def init_db():
             category TEXT NOT NULL,
             item_date TEXT NOT NULL,
             location TEXT NOT NULL,
-            location_zone TEXT NOT NULL DEFAULT 'CamFind Drop Box',
+            location_zone TEXT NOT NULL DEFAULT 'Main Academic Block',
             description TEXT NOT NULL,
             box_code TEXT DEFAULT '',
+            roll_no TEXT DEFAULT '',
             pickup_code TEXT DEFAULT '',
+            matched_item_id INTEGER DEFAULT NULL,
+            failed_attempts INTEGER NOT NULL DEFAULT 0,
             image_paths TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'Active'
-                CHECK(status IN ('Active', 'Ready for Pickup', 'Returned')),
+                CHECK(status IN ('Active', 'Match Found', 'Ready for Pickup', 'Returned', 'Locked')),
             is_sample INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             returned_at TEXT DEFAULT NULL
@@ -187,13 +199,15 @@ def init_db():
         """
     )
 
-    # 3. Claims table
+    # 3. Claims table (stores claimant Roll No. & guessed zone for anti-cheat audit)
     conn.execute(
         f"""
         CREATE TABLE IF NOT EXISTS claims (
             id {pk},
             item_id INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
             claim_reference TEXT UNIQUE NOT NULL,
+            roll_no TEXT NOT NULL,
+            claimed_zone TEXT NOT NULL,
             ownership_explanation TEXT NOT NULL,
             claimant_contact TEXT DEFAULT '',
             created_at TEXT NOT NULL
@@ -215,7 +229,7 @@ def init_db():
         """
     )
 
-    # Seed realistic sample items if empty
+    # Seed realistic sample items if empty (public descriptions omit hidden zone)
     item_count = conn.execute("SELECT COUNT(*) AS cnt FROM items").fetchone()
     total_items = item_count["cnt"] if isinstance(item_count, dict) else item_count[0]
     if total_items == 0:
@@ -225,51 +239,43 @@ def init_db():
             (
                 "CF-2026-0001", "found", "Black scientific calculator", "Electronics",
                 (today - timedelta(days=1)).isoformat(),
-                "CamFind Drop Box (Library)", "Main Library",
-                "Black Casio scientific calculator dropped at the CamFind Box.",
-                "2", "4182", json.dumps(["sample/calculator.jpg"]), "Active", 1,
+                "CamFind Drop Box", "Main Library",
+                "Black Casio scientific calculator dropped at the CamFind Box. Verify campus zone to claim.",
+                "2", "", "4182", json.dumps(["sample/calculator.jpg"]), "Active", 1,
                 (now - timedelta(days=1, hours=3)).isoformat(), None,
             ),
             (
                 "CF-2026-0002", "lost", "Blue insulated water bottle", "Bottles & Containers",
                 (today - timedelta(days=2)).isoformat(),
-                "Cafeteria seating area", "Central Canteen",
-                "Matte blue stainless-steel water bottle (750 ml) left near canteen tables.",
-                "", "", json.dumps(["sample/water_bottle.jpg"]), "Active", 1,
+                "Online Report", "Central Canteen",
+                "Matte blue stainless-steel water bottle (750 ml) reported lost on campus.",
+                "", "23CS018", "", json.dumps(["sample/water_bottle.jpg"]), "Active", 1,
                 (now - timedelta(days=2, hours=2)).isoformat(), None,
             ),
             (
                 "CF-2026-0003", "found", "Spiral-bound engineering notebook", "Stationery & Books",
                 (today - timedelta(days=2)).isoformat(),
-                "Room B-204", "Classroom Block",
+                "CamFind Drop Box", "Classroom Block",
                 "Dark grey A4 spiral notebook with circuit diagrams inside.",
-                "1", "5294", json.dumps(["sample/notebook.jpg"]), "Active", 1,
+                "1", "", "5294", json.dumps(["sample/notebook.jpg"]), "Active", 1,
                 (now - timedelta(days=2, hours=5)).isoformat(), None,
             ),
             (
                 "CF-2026-0004", "lost", "Student ID card (details redacted)", "ID & Cards",
                 (today - timedelta(days=3)).isoformat(),
-                "Main Block Courtyard", "Main Academic Block",
+                "Online Report", "Main Academic Block",
                 "Student ID card in a clear sleeve with a navy lanyard.",
-                "", "", json.dumps(["sample/id_card.svg"]), "Active", 1,
+                "", "23EC042", "", json.dumps(["sample/id_card.svg"]), "Active", 1,
                 (now - timedelta(days=3, hours=1)).isoformat(), None,
             ),
             (
                 "CF-2026-0005", "found", "Silver USB flash drive (32GB)", "Electronics",
                 (today - timedelta(days=4)).isoformat(),
-                "Lab 2, Workstation #14", "Computer Laboratory",
-                "Compact silver metal USB drive found in Lab 2.",
-                "2", "7731", json.dumps(["sample/usb_drive.jpg"]), "Returned", 1,
+                "CamFind Drop Box", "Computer Laboratory",
+                "Compact silver metal USB drive returned to verified owner.",
+                "2", "", "7731", json.dumps(["sample/usb_drive.jpg"]), "Returned", 1,
                 (now - timedelta(days=4, hours=8)).isoformat(),
                 (now - timedelta(days=3, hours=14)).isoformat(),
-            ),
-            (
-                "CF-2026-0006", "found", "Foldable black umbrella", "Accessories",
-                (today - timedelta(days=5)).isoformat(),
-                "Workshop Corridor", "Engineering Workshop",
-                "Compact black foldable umbrella left outside the workshop.",
-                "5", "6109", json.dumps(["sample/umbrella.jpg"]), "Active", 1,
-                (now - timedelta(days=5)).isoformat(), None,
             ),
         ]
 
@@ -278,9 +284,9 @@ def init_db():
                 """
                 INSERT INTO items (
                     reference_code, report_type, title, category, item_date,
-                    location, location_zone, description, box_code, pickup_code,
+                    location, location_zone, description, box_code, roll_no, pickup_code,
                     image_paths, status, is_sample, created_at, returned_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 it,
             )

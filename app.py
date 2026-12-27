@@ -1,11 +1,17 @@
 """
-app.py - Zero-Admin Flask backend for CamFind (2-Way Hardware Drop Box + Web Portal).
+app.py - Zero-Admin Flask backend for CamFind (Hidden-Zone Auto-Match + 2-Way Hardware Box).
 
 Workflow:
-1. Finder presses FOUND + 1-5 + # on the Arduino Drop Box -> /api/hardware/drop auto-publishes item!
-2. Owner finds it in Browse Items -> clicks Claim -> /api/items/<id>/claim returns secret 4-digit Pickup Code!
-3. Owner enters Pickup Code on Arduino keypad (C -> 4829 -> #) -> /api/hardware/verify-pickup
-   verifies code, lights Green LED on box, and marks item Returned!
+1. LOST MAN (Box or Website): Reports item + hidden Campus Zone + Roll No.
+   - Public listing hides Campus Zone & Roll No.
+2. FOUND MAN (Box or Website): Drops item + hidden Campus Zone.
+   - System auto-checks for a matching active Lost report (same Category + same hidden Zone).
+   - If matched: links both items ('Match Found') and unlocks the 4-digit Pickup Code for the Lost Man!
+3. CLAIMING MAN (If no pre-match yet): Opens Found item -> enters Roll No. + hidden Campus Zone + detail.
+   - Wrong zone increments failed_attempts (2 wrong guesses -> 'Locked').
+   - Right zone -> sets status 'Ready for Pickup' and reveals the 4-digit Pickup Code!
+4. BOX PICKUP: Owner presses C -> 4-digit Pickup Code -> # on the Arduino Box.
+   - /api/hardware/verify-pickup lights Green LED on box and marks item (and linked Lost report) 'Returned'!
 """
 
 import json
@@ -27,6 +33,7 @@ from flask import (
 from db import (
     CAMPUS_LOCATION_OPTIONS,
     HARDWARE_PRESETS,
+    HARDWARE_ZONES,
     IS_POSTGRES,
     UPLOAD_FOLDER,
     generate_pickup_code,
@@ -42,6 +49,7 @@ MAX_IMAGES_PER_REPORT = 3
 MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 SAFE_FILENAME_REGEX = re.compile(r"^[a-f0-9]{32}\.(jpg|jpeg|png|webp)$")
+MAX_CLAIM_ATTEMPTS = 2
 
 ALLOWED_CATEGORIES = {
     "Electronics",
@@ -50,17 +58,6 @@ ALLOWED_CATEGORIES = {
     "Bottles & Containers",
     "Accessories",
     "Other",
-}
-
-COLOUR_WORDS = {
-    "black", "blue", "red", "silver", "white", "grey", "gray", "green",
-    "yellow", "brown", "navy", "pink", "orange", "purple", "gold", "clear",
-}
-
-STOPWORDS = {
-    "the", "and", "for", "with", "near", "from", "this", "that", "have", "has",
-    "was", "were", "into", "onto", "outside", "inside", "around", "about",
-    "item", "lost", "found", "left", "small", "large", "medium",
 }
 
 init_db()
@@ -83,7 +80,10 @@ def format_image_url(path):
 
 
 def serialize_public_item(row):
-    """Never expose pickup_code in public listings."""
+    """
+    Privacy-First Public Serializer:
+    NEVER exposes hidden location_zone, roll_no, or pickup_code on public endpoints!
+    """
     filenames = parse_image_paths(row["image_paths"])
     return {
         "id": row["id"],
@@ -93,9 +93,10 @@ def serialize_public_item(row):
         "category": row["category"],
         "item_date": row["item_date"],
         "location": row["location"],
-        "location_zone": row["location_zone"],
         "description": row["description"],
         "box_code": row["box_code"] or "",
+        "failed_attempts": int(row["failed_attempts"] or 0),
+        "zone_hidden": True,
         "image_urls": [format_image_url(name) for name in filenames],
         "status": row["status"],
         "is_sample": bool(row["is_sample"]),
@@ -161,55 +162,86 @@ def save_uploaded_images(files, conn):
     return saved, None
 
 
-def extract_tokens(text):
-    words = re.findall(r"[a-z0-9]{3,}", (text or "").lower())
-    return {w for w in words if w not in STOPWORDS}
+def resolve_zone_input(raw_zone):
+    """Map hardware zone key '1'-'5' or zone name to a canonical campus zone."""
+    val = (raw_zone or "").strip()
+    if val in HARDWARE_ZONES:
+        return HARDWARE_ZONES[val]
+    for option in CAMPUS_LOCATION_OPTIONS:
+        if option.lower() == val.lower():
+            return option
+    return None
 
 
-def find_smart_matches(conn, lost_item):
-    found_rows = conn.execute(
+def try_auto_match(conn, item_row):
+    """
+    Hidden-Zone Auto-Match Engine:
+    Pairs an Active Lost item and an Active Found item that share the same
+    Category AND the exact same hidden Campus Zone.
+    Returns matched_pair dict or None.
+    """
+    opposite_type = "lost" if item_row["report_type"] == "found" else "found"
+    candidate = conn.execute(
         """
         SELECT * FROM items
-        WHERE report_type = 'found' AND status = 'Active' AND id != ?
-        ORDER BY item_date DESC, id DESC
+        WHERE report_type = ?
+          AND status = 'Active'
+          AND category = ?
+          AND LOWER(location_zone) = LOWER(?)
+          AND matched_item_id IS NULL
+          AND id != ?
+        ORDER BY is_sample ASC, id DESC
+        LIMIT 1
         """,
-        (lost_item["id"],),
-    ).fetchall()
+        (opposite_type, item_row["category"], item_row["location_zone"], item_row["id"]),
+    ).fetchone()
 
-    lost_tokens = extract_tokens(f"{lost_item['title']} {lost_item['description']}")
-    lost_colours = lost_tokens & COLOUR_WORDS
+    if not candidate:
+        return None
 
-    matches = []
-    for found in found_rows:
-        score = 0
-        reasons = []
-        if found["category"] == lost_item["category"]:
-            score += 35
-            reasons.append("Same category")
+    found_item = item_row if item_row["report_type"] == "found" else candidate
+    lost_item = candidate if item_row["report_type"] == "found" else item_row
 
-        found_tokens = extract_tokens(f"{found['title']} {found['description']}")
-        shared_colours = sorted(lost_colours & found_tokens)
-        if shared_colours:
-            score += 15
-            reasons.append(f"similar colour ({', '.join(shared_colours)})")
+    pickup_code = found_item["pickup_code"] or generate_pickup_code(conn)
 
-        shared_kw = sorted((lost_tokens & found_tokens) - COLOUR_WORDS)
-        if shared_kw:
-            score += min(30, len(shared_kw) * 10)
-            reasons.append(f"matching keywords ({', '.join(shared_kw[:3])})")
+    conn.execute(
+        """
+        UPDATE items
+        SET status = 'Match Found', matched_item_id = ?, pickup_code = ?
+        WHERE id = ?
+        """,
+        (lost_item["id"], pickup_code, found_item["id"]),
+    )
+    conn.execute(
+        """
+        UPDATE items
+        SET status = 'Match Found', matched_item_id = ?
+        WHERE id = ?
+        """,
+        (found_item["id"], lost_item["id"]),
+    )
 
-        if found["location_zone"] == lost_item["location_zone"]:
-            score += 15
-            reasons.append(f"nearby location ({found['location_zone']})")
+    summary = (
+        f"Auto-Match! {lost_item['reference_code']} matched {found_item['reference_code']} "
+        f"({found_item['title']}). Owner can collect at Box!"
+    )
+    conn.execute(
+        """
+        INSERT INTO hardware_events (event_type, summary, item_id, acknowledged, created_at)
+        VALUES ('MATCH', ?, ?, 0, ?)
+        """,
+        (summary, found_item["id"], datetime.now().isoformat()),
+    )
 
-        if score >= 35:
-            d = serialize_public_item(found)
-            d["match_score"] = min(score, 100)
-            d["match_reason"] = ", ".join(reasons).capitalize() + "."
-            matches.append(d)
-
-    matches.sort(key=lambda m: m["match_score"], reverse=True)
-    return matches[:4]
+    return {
+        "lost_id": lost_item["id"],
+        "lost_ref": lost_item["reference_code"],
+        "lost_roll_no": lost_item["roll_no"] or "",
+        "found_id": found_item["id"],
+        "found_ref": found_item["reference_code"],
+        "pickup_code": pickup_code,
+        "summary": summary,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -259,35 +291,43 @@ def health_check():
 
 
 # ---------------------------------------------------------------------------
-# 2-Way Hardware Drop Box Endpoints (Auto-Publish + Pickup Code Verify)
+# 2-Way Hardware Drop Box Endpoints (Auto-Publish + Hidden Zone + Auto-Match)
 # ---------------------------------------------------------------------------
 @app.route("/api/hardware/drop", methods=["POST"])
 def hardware_auto_drop():
     """
-    Called automatically by usb_bridge.py when a student presses FOUND/LOST + 1-5 + # on the Box.
-    Zero admin work: immediately creates & publishes the listing in Browse Items!
+    Called by usb_bridge.py or the Home Box Simulator:
+    - FOUND mode: report_type='found', preset_code='1-5', zone_code='1-5'
+    - LOST mode:  report_type='lost',  preset_code='1-5', zone_code='1-5', roll_no='3045'
+    Automatically publishes item (with Campus Zone hidden!) and checks Auto-Match!
     """
     payload = request.get_json(silent=True) or {}
     report_type = (payload.get("report_type") or "found").strip().lower()
     preset_code = (payload.get("preset_code") or "1").strip().upper()
-    location_zone = (payload.get("location_zone") or "Main Academic Block").strip()
+    raw_zone = payload.get("zone_code") or payload.get("location_zone") or "1"
+    roll_no = (payload.get("roll_no") or "").strip().upper()
 
     if report_type not in ("lost", "found"):
         return jsonify({"error": "report_type must be lost or found."}), 400
     if not preset_code or not re.match(r"^[A-Z0-9\-]{1,16}$", preset_code):
-        return jsonify({"error": "Invalid keypad code."}), 400
+        return jsonify({"error": "Invalid item keypad code."}), 400
 
-    # Map preset 1-5 to clean item name & category (fallback to Other if custom code)
+    location_zone = resolve_zone_input(str(raw_zone))
+    if not location_zone:
+        return jsonify({"error": "Invalid campus zone (choose 1-5)."}), 400
+
+    if report_type == "lost" and not re.match(r"^[A-Z0-9\-]{3,20}$", roll_no):
+        return jsonify({"error": "Lost reports require a valid Student Roll No. (3+ chars)."}), 400
+
     first_digit = preset_code[0]
-    if preset_code in HARDWARE_PRESETS:
-        title, category, desc = HARDWARE_PRESETS[preset_code]
-    elif first_digit in HARDWARE_PRESETS:
-        base_title, category, desc = HARDWARE_PRESETS[first_digit]
-        title = f"{base_title} (Box #{preset_code})"
+    if first_digit in HARDWARE_PRESETS:
+        title, category, desc = HARDWARE_PRESETS[first_digit]
     else:
         title = f"Drop Box Item #{preset_code}"
         category = "Other"
-        desc = f"Item submitted at the CamFind Hardware Box with code #{preset_code}."
+        desc = "Item logged via the CamFind Hardware Box."
+
+    public_location = "CamFind Drop Box" if report_type == "found" else "Logged via CamFind Box"
 
     conn = get_db_connection()
     try:
@@ -300,9 +340,9 @@ def hardware_auto_drop():
             """
             INSERT INTO items (
                 reference_code, report_type, title, category, item_date,
-                location, location_zone, description, box_code, pickup_code,
+                location, location_zone, description, box_code, roll_no, pickup_code,
                 image_paths, status, is_sample, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'Active', 0, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'Active', 0, ?)
             """,
             (
                 ref_code,
@@ -310,16 +350,17 @@ def hardware_auto_drop():
                 title,
                 category,
                 date.today().isoformat(),
-                "CamFind Drop Box",
-                location_zone if location_zone in set(CAMPUS_LOCATION_OPTIONS) else "Main Academic Block",
+                public_location,
+                location_zone,
                 desc,
-                preset_code,
+                first_digit,
+                roll_no if report_type == "lost" else "",
                 pickup_code,
                 now_iso,
             ),
         )
 
-        summary = f"Auto-published from Box: {title} ({report_type.upper()} #{preset_code})"
+        summary = f"Box {report_type.upper()}: {title} ({ref_code}) auto-published!"
         conn.execute(
             """
             INSERT INTO hardware_events (event_type, summary, item_id, acknowledged, created_at)
@@ -327,15 +368,24 @@ def hardware_auto_drop():
             """,
             (summary, new_id, now_iso),
         )
+
+        created_row = conn.execute("SELECT * FROM items WHERE id = ?", (new_id,)).fetchone()
+        matched_pair = try_auto_match(conn, created_row)
         conn.commit()
 
-        row = conn.execute("SELECT * FROM items WHERE id = ?", (new_id,)).fetchone()
-        return jsonify(
-            {
-                "message": summary,
-                "item": serialize_public_item(row),
-            }
-        ), 201
+        final_row = conn.execute("SELECT * FROM items WHERE id = ?", (new_id,)).fetchone()
+        response_data = {
+            "message": matched_pair["summary"] if matched_pair else summary,
+            "matched": bool(matched_pair),
+            "item": serialize_public_item(final_row),
+        }
+        # Only reveal pickup_code immediately if the LOST owner themselves just submitted & matched
+        if matched_pair and report_type == "lost":
+            response_data["pickup_code"] = matched_pair["pickup_code"]
+        elif matched_pair and report_type == "found":
+            response_data["matched_roll_no"] = matched_pair["lost_roll_no"]
+
+        return jsonify(response_data), 201
     finally:
         conn.close()
 
@@ -344,7 +394,7 @@ def hardware_auto_drop():
 def hardware_verify_pickup():
     """
     Called when the owner enters their 4-digit Pickup Code on the Arduino Box (C -> code -> #)
-    or via the website Box Simulator. Verifies the code and marks the item Returned!
+    or via the Home Box Simulator. Verifies the code and marks the item (and linked Lost report) Returned!
     """
     payload = request.get_json(silent=True) or {}
     pickup_code = (payload.get("pickup_code") or "").strip()
@@ -357,19 +407,27 @@ def hardware_verify_pickup():
         item = conn.execute(
             """
             SELECT * FROM items
-            WHERE pickup_code = ? AND report_type = 'found' AND status = 'Ready for Pickup'
+            WHERE pickup_code = ?
+              AND report_type = 'found'
+              AND status IN ('Ready for Pickup', 'Match Found')
             """,
             (pickup_code,),
         ).fetchone()
 
         if not item:
-            return jsonify({"valid": False, "error": "Invalid or already used pickup code."}), 404
+            return jsonify({"valid": False, "error": "Invalid, unclaimed, or already used pickup code."}), 404
 
         now_iso = datetime.now().isoformat()
         conn.execute(
             "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ?",
             (now_iso, item["id"]),
         )
+        if item["matched_item_id"]:
+            conn.execute(
+                "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ?",
+                (now_iso, item["matched_item_id"]),
+            )
+
         summary = f"Pickup Verified on Box! {item['title']} ({item['reference_code']}) marked Returned."
         conn.execute(
             """
@@ -422,7 +480,52 @@ def dismiss_hardware_event(event_id):
 
 
 # ---------------------------------------------------------------------------
-# Public Item & Zero-Admin Instant Claim APIs
+# Lost Man Roll-No Match Lookup (Check My Pickup Code)
+# ---------------------------------------------------------------------------
+@app.route("/api/my-matches", methods=["GET"])
+def check_my_matches():
+    """
+    Allows the Lost Man to enter their Roll No. (e.g. 3045 or 23CS045) to see
+    their Lost reports and retrieve the 4-digit Pickup Code if Auto-Matched!
+    """
+    roll_no = (request.args.get("roll_no") or "").strip().upper()
+    if len(roll_no) < 3:
+        return jsonify({"error": "Enter your Student Roll No. (at least 3 characters)."}), 400
+
+    conn = get_db_connection()
+    try:
+        lost_rows = conn.execute(
+            """
+            SELECT * FROM items
+            WHERE report_type = 'lost' AND UPPER(roll_no) = ?
+            ORDER BY id DESC
+            """,
+            (roll_no,),
+        ).fetchall()
+
+        results = []
+        for lost in lost_rows:
+            entry = serialize_public_item(lost)
+            entry["pickup_code"] = None
+            entry["matched_found_ref"] = None
+            entry["matched_found_title"] = None
+
+            if lost["matched_item_id"]:
+                found = conn.execute("SELECT * FROM items WHERE id = ?", (lost["matched_item_id"],)).fetchone()
+                if found:
+                    entry["matched_found_ref"] = found["reference_code"]
+                    entry["matched_found_title"] = found["title"]
+                    if found["status"] in ("Match Found", "Ready for Pickup"):
+                        entry["pickup_code"] = found["pickup_code"]
+            results.append(entry)
+
+        return jsonify({"roll_no": roll_no, "reports": results})
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Public Item & Hidden-Zone Claim APIs
 # ---------------------------------------------------------------------------
 @app.route("/api/stats", methods=["GET"])
 def get_stats():
@@ -454,10 +557,11 @@ def list_items():
     clauses = []
     params = []
 
+    # Note: Do NOT search location_zone publicly so attackers cannot probe hidden zones via ?q=
     if search_q:
         like = f"%{search_q}%"
-        clauses.append("(title LIKE ? OR description LIKE ? OR location LIKE ? OR location_zone LIKE ? OR reference_code LIKE ? OR box_code LIKE ?)")
-        params.extend([like, like, like, like, like, like])
+        clauses.append("(title LIKE ? OR description LIKE ? OR location LIKE ? OR reference_code LIKE ? OR box_code LIKE ?)")
+        params.extend([like, like, like, like, like])
     if report_type in ("lost", "found"):
         clauses.append("report_type = ?")
         params.append(report_type)
@@ -486,9 +590,7 @@ def get_item_detail(item_id):
         row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
         if not row:
             return jsonify({"error": "Item not found."}), 404
-        data = serialize_public_item(row)
-        data["matches"] = find_smart_matches(conn, row) if row["report_type"] == "lost" else []
-        return jsonify({"item": data})
+        return jsonify({"item": serialize_public_item(row)})
     finally:
         conn.close()
 
@@ -506,8 +608,8 @@ def create_item():
     title = (payload.get("title") or "").strip()
     category = (payload.get("category") or "").strip()
     item_date = (payload.get("item_date") or date.today().isoformat()).strip()
-    location_zone = (payload.get("location_zone") or "Main Academic Block").strip()
-    location = (payload.get("location") or "").strip()
+    location_zone = resolve_zone_input(payload.get("location_zone") or "")
+    roll_no = (payload.get("roll_no") or "").strip().upper()
     description = (payload.get("description") or "").strip()
     box_code = (payload.get("box_code") or "").strip().upper()
 
@@ -517,12 +619,14 @@ def create_item():
         return jsonify({"error": "Item name must be 2-100 characters."}), 400
     if category not in ALLOWED_CATEGORIES:
         return jsonify({"error": "Please select a valid category."}), 400
-    if location_zone not in set(CAMPUS_LOCATION_OPTIONS):
-        location_zone = "Main Academic Block"
-    if len(location) < 2 or len(location) > 120:
-        return jsonify({"error": "Please enter the campus spot."}), 400
+    if not location_zone:
+        return jsonify({"error": "Please select a valid Campus Zone (kept hidden for verification)."}), 400
+    if report_type == "lost" and not re.match(r"^[A-Z0-9\-]{3,20}$", roll_no):
+        return jsonify({"error": "Enter your Roll No. (3-20 characters) so Auto-Match can notify you."}), 400
     if len(description) < 5 or len(description) > 600:
-        return jsonify({"error": "Please enter a brief description (5+ characters)."}), 400
+        return jsonify({"error": "Please enter a brief description (5+ characters, avoid leaking the exact zone!)."}), 400
+
+    public_location = "Online Report (Zone Hidden)"
 
     conn = get_db_connection()
     try:
@@ -538,21 +642,31 @@ def create_item():
             """
             INSERT INTO items (
                 reference_code, report_type, title, category, item_date,
-                location, location_zone, description, box_code, pickup_code,
+                location, location_zone, description, box_code, roll_no, pickup_code,
                 image_paths, status, is_sample, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', 0, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', 0, ?)
             """,
             (
                 ref_code, report_type, title, category, item_date,
-                location, location_zone, description, box_code, pickup_code,
+                public_location, location_zone, description, box_code,
+                roll_no if report_type == "lost" else "", pickup_code,
                 json.dumps(saved_filenames), datetime.now().isoformat(),
             ),
         )
+        created_row = conn.execute("SELECT * FROM items WHERE id = ?", (new_id,)).fetchone()
+        matched_pair = try_auto_match(conn, created_row)
         conn.commit()
-        new_row = conn.execute("SELECT * FROM items WHERE id = ?", (new_id,)).fetchone()
-        matches = find_smart_matches(conn, new_row) if report_type == "lost" else []
 
-        return jsonify({"message": "Report published!", "item": serialize_public_item(new_row), "matches": matches}), 201
+        final_row = conn.execute("SELECT * FROM items WHERE id = ?", (new_id,)).fetchone()
+        resp = {
+            "message": matched_pair["summary"] if matched_pair else "Report published! Hidden Campus Zone saved safely.",
+            "matched": bool(matched_pair),
+            "item": serialize_public_item(final_row),
+        }
+        if matched_pair and report_type == "lost":
+            resp["pickup_code"] = matched_pair["pickup_code"]
+            resp["matched_found_ref"] = matched_pair["found_ref"]
+        return jsonify(resp), 201
     finally:
         conn.close()
 
@@ -560,15 +674,24 @@ def create_item():
 @app.route("/api/items/<int:item_id>/claim", methods=["POST"])
 def claim_item(item_id):
     """
-    Zero-Admin Claim: Owner provides brief identifying proof, item becomes 'Ready for Pickup',
-    and the secret 4-digit Pickup Code is revealed ONLY to this claimant for Box verification!
+    Hidden-Zone Anti-Cheat Claim:
+    Claimant must enter Roll No., select the hidden Campus Zone where it was lost,
+    and enter a brief detail.
+    - Wrong Zone -> increments failed_attempts (Locked after 2 wrong guesses!)
+    - Right Zone -> status becomes 'Ready for Pickup' and 4-digit Pickup Code is revealed!
     """
     payload = request.get_json(silent=True) or {}
+    roll_no = (payload.get("roll_no") or "").strip().upper()
+    claimed_zone = resolve_zone_input(payload.get("claimed_zone") or "")
     explanation = (payload.get("ownership_explanation") or "").strip()
     contact = (payload.get("claimant_contact") or "").strip()
 
-    if len(explanation) < 5:
-        return jsonify({"error": "Please enter a brief identifying detail (at least 5 characters)."}), 400
+    if not re.match(r"^[A-Z0-9\-]{3,20}$", roll_no):
+        return jsonify({"error": "Please enter a valid Student Roll No. (3-20 chars)."}), 400
+    if not claimed_zone:
+        return jsonify({"error": "Please select the Campus Zone where you lost this item."}), 400
+    if len(explanation) < 4:
+        return jsonify({"error": "Please enter a brief identifying detail (at least 4 characters)."}), 400
 
     conn = get_db_connection()
     try:
@@ -577,18 +700,56 @@ def claim_item(item_id):
             return jsonify({"error": "Item not found."}), 404
         if item["report_type"] != "found":
             return jsonify({"error": "Claims can only be made on Found items."}), 400
+        if item["status"] == "Locked" or int(item["failed_attempts"] or 0) >= MAX_CLAIM_ATTEMPTS:
+            return jsonify(
+                {
+                    "error": "This item is LOCKED after 2 wrong zone guesses. Please verify ownership at the campus desk.",
+                    "locked": True,
+                }
+            ), 429
         if item["status"] != "Active":
             return jsonify({"error": f"This item is already '{item['status']}'."}), 400
 
+        # Check hidden Campus Zone
+        if claimed_zone.lower() != (item["location_zone"] or "").lower():
+            new_attempts = int(item["failed_attempts"] or 0) + 1
+            if new_attempts >= MAX_CLAIM_ATTEMPTS:
+                conn.execute(
+                    "UPDATE items SET failed_attempts = ?, status = 'Locked' WHERE id = ?",
+                    (new_attempts, item_id),
+                )
+                conn.commit()
+                return jsonify(
+                    {
+                        "error": f"Wrong campus zone! Attempt {new_attempts} of {MAX_CLAIM_ATTEMPTS} — Roll No. {roll_no} logged. Item is now LOCKED.",
+                        "locked": True,
+                        "failed_attempts": new_attempts,
+                    }
+                ), 403
+
+            conn.execute(
+                "UPDATE items SET failed_attempts = ? WHERE id = ?",
+                (new_attempts, item_id),
+            )
+            conn.commit()
+            return jsonify(
+                {
+                    "error": f"Wrong campus zone! Attempt {new_attempts} of {MAX_CLAIM_ATTEMPTS} — Roll No. {roll_no} logged. 1 attempt remaining.",
+                    "locked": False,
+                    "failed_attempts": new_attempts,
+                }
+            ), 403
+
+        # Hidden zone matched! Reveal 4-digit Pickup Code
         pickup_code = item["pickup_code"] or generate_pickup_code(conn)
         claim_ref = generate_reference_code(conn, "CLM", "claims", "claim_reference")
 
         conn.execute(
             """
-            INSERT INTO claims (item_id, claim_reference, ownership_explanation, claimant_contact, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO claims (item_id, claim_reference, roll_no, claimed_zone, ownership_explanation, claimant_contact, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (item_id, claim_ref, explanation, contact, datetime.now().isoformat()),
+            (item_id, claim_ref, roll_no, claimed_zone, explanation, contact, datetime.now().isoformat()),
         )
         conn.execute(
             "UPDATE items SET status = 'Ready for Pickup', pickup_code = ? WHERE id = ?",
@@ -598,7 +759,7 @@ def claim_item(item_id):
 
         return jsonify(
             {
-                "message": "Claim accepted! Use your 4-digit Pickup Code at the CamFind Box.",
+                "message": "Zone verified! Use your 4-digit Pickup Code at the CamFind Box.",
                 "claim_reference": claim_ref,
                 "pickup_code": pickup_code,
             }

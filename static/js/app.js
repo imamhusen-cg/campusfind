@@ -1,5 +1,5 @@
 /**
- * app.js - Clean 3-tab JS for CamFind (Zero-Admin 2-Way Hardware Box + Web Portal).
+ * app.js - Frontend logic for CamFind (Hidden-Zone Auto-Match + 2-Way Hardware Box).
  */
 
 (function () {
@@ -34,8 +34,10 @@
     function getStatusBadge(status) {
         const map = {
             Active: "bg-indigo-100 text-indigo-900",
+            "Match Found": "bg-teal-100 text-teal-800",
             "Ready for Pickup": "bg-amber-100 text-amber-800",
             Returned: "bg-emerald-100 text-emerald-800",
+            Locked: "bg-red-100 text-red-800",
         };
         return map[status] || "bg-slate-200 text-slate-700";
     }
@@ -119,7 +121,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // Live 2-Way Hardware Box Polling
+    // Live Hardware Box Polling + Demo Simulator + Lost Man Match Lookup
     // -----------------------------------------------------------------------
     async function pollHardwareBox() {
         try {
@@ -133,7 +135,6 @@
                 $("#liveHardwareText").textContent = ev.summary;
                 banner.classList.remove("hidden");
 
-                // Auto-refresh active view when a new hardware event arrives
                 if (state.lastEventIdSeen !== ev.id) {
                     state.lastEventIdSeen = ev.id;
                     if (state.currentView === "home") loadHome();
@@ -163,12 +164,86 @@
             await pollHardwareBox();
         });
 
-        // Simulator buttons on Home page for testing without Arduino plugged in
-        $("#simDropPenBtn").addEventListener("click", async () => {
+        // Lost Man Roll-No Check Form
+        $("#homeRollCheckForm").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const roll = $("#homeRollCheckInput").value.trim();
+            const resultBox = $("#homeRollCheckResult");
+            if (!roll) return;
+
+            try {
+                const data = await apiRequest(`/api/my-matches?roll_no=${encodeURIComponent(roll)}`);
+                const reports = data.reports || [];
+                resultBox.classList.remove("hidden");
+
+                if (!reports.length) {
+                    resultBox.innerHTML = `<div class="text-indigo-200">No Lost reports found for Roll No. <strong class="font-mono">${escapeHtml(data.roll_no)}</strong>.</div>`;
+                    return;
+                }
+
+                resultBox.innerHTML = reports
+                    .map((r) => {
+                        if (r.pickup_code) {
+                            return `
+                                <div class="bg-emerald-900/60 border border-emerald-400/50 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <span class="font-bold text-emerald-300">MATCH FOUND!</span>
+                                        <span>${escapeHtml(r.title)} (${escapeHtml(r.reference_code)}) matched ${escapeHtml(r.matched_found_ref || "")}.</span>
+                                    </div>
+                                    <div class="bg-white text-indigo-950 px-3 py-1 rounded font-mono font-bold text-sm">
+                                        Pickup Code: ${escapeHtml(r.pickup_code)}
+                                    </div>
+                                </div>
+                            `;
+                        }
+                        return `
+                            <div class="bg-indigo-900/60 border border-indigo-700 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                                <span>${escapeHtml(r.title)} (${escapeHtml(r.reference_code)})</span>
+                                <span class="px-2 py-0.5 rounded bg-indigo-800 text-indigo-100">${escapeHtml(r.status)}</span>
+                            </div>
+                        `;
+                    })
+                    .join("");
+            } catch (err) {
+                showToast(err.message, "error");
+            }
+        });
+
+        // Simulator 1: Lost Man at Box (Pen + Hidden Zone Canteen + Roll 3045)
+        $("#simLostPenBtn").addEventListener("click", async () => {
             try {
                 const res = await apiRequest("/api/hardware/drop", {
                     method: "POST",
-                    body: JSON.stringify({ report_type: "found", preset_code: "1" }),
+                    body: JSON.stringify({
+                        report_type: "lost",
+                        preset_code: "1",
+                        zone_code: "2",
+                        roll_no: "3045",
+                    }),
+                });
+                if (res.pickup_code) {
+                    showToast(`Auto-Matched! Pickup Code: ${res.pickup_code}`, "success");
+                } else {
+                    showToast("Box LOST logged (#3045, hidden zone saved).", "info");
+                }
+                $("#homeRollCheckInput").value = "3045";
+                await pollHardwareBox();
+                await loadHome();
+            } catch (err) {
+                showToast(err.message, "error");
+            }
+        });
+
+        // Simulator 2: Found Man at Box (Pen + Hidden Zone Canteen)
+        $("#simFoundPenBtn").addEventListener("click", async () => {
+            try {
+                const res = await apiRequest("/api/hardware/drop", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        report_type: "found",
+                        preset_code: "1",
+                        zone_code: "2",
+                    }),
                 });
                 showToast(res.message, "success");
                 await pollHardwareBox();
@@ -178,6 +253,7 @@
             }
         });
 
+        // Simulator 3: Box Pickup Code Verification
         $("#simVerifyForm").addEventListener("submit", async (e) => {
             e.preventDefault();
             const code = $("#simPickupInput").value.trim();
@@ -188,7 +264,7 @@
                     body: JSON.stringify({ pickup_code: code }),
                 });
                 $("#simPickupInput").value = "";
-                showToast(`VALID! ${res.title} marked Returned.`, "success");
+                showToast(`GREEN LED! ${res.title} marked Returned.`, "success");
                 await pollHardwareBox();
                 await loadHome();
             } catch (err) {
@@ -198,7 +274,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // Item Cards
+    // Item Cards (Privacy-First: Hidden Zone is NEVER shown!)
     // -----------------------------------------------------------------------
     function renderItemCard(item) {
         const typeLabel = item.report_type === "found" ? "Found" : "Lost";
@@ -213,10 +289,12 @@
             ? `<img src="${escapeHtml(item.image_urls[0])}" alt="${escapeHtml(item.title)}" class="w-full h-full object-cover">`
             : placeholderSvg(item.box_code ? `Box #${item.box_code}` : "No photo");
 
-        const actionLabel =
-            item.report_type === "found" && item.status === "Active"
-                ? "Claim & Get Pickup Code &rarr;"
-                : "View Details &rarr;";
+        let actionLabel = "View Details &rarr;";
+        if (item.report_type === "found" && item.status === "Active") {
+            actionLabel = "Verify Zone &amp; Claim &rarr;";
+        } else if (item.status === "Locked") {
+            actionLabel = "Locked (2 Wrong Tries)";
+        }
 
         return `
             <article class="item-card-btn cursor-pointer bg-white border border-slate-200 hover:border-indigo-300 rounded-xl overflow-hidden shadow-sm hover:shadow-md transition flex flex-col" data-id="${item.id}">
@@ -231,7 +309,7 @@
                         <span class="text-xs font-mono text-slate-400">${escapeHtml(item.reference_code)}</span>
                     </div>
                     <h3 class="text-base font-bold text-indigo-950">${escapeHtml(item.title)}</h3>
-                    <p class="text-xs text-slate-600">${escapeHtml(item.category)} &bull; ${escapeHtml(item.location_zone)}</p>
+                    <p class="text-xs text-slate-600">${escapeHtml(item.category)} &bull; <span class="text-teal-700 font-medium">Zone Hidden</span></p>
                     <p class="text-sm text-slate-700 line-clamp-2">${escapeHtml(item.description)}</p>
                     <div class="mt-auto pt-2.5 border-t border-slate-100">
                         <span class="text-xs font-semibold text-indigo-900">${actionLabel}</span>
@@ -305,8 +383,13 @@
     }
 
     // -----------------------------------------------------------------------
-    // Report Online Form
+    // Report Online Form (with Hidden Zone & Roll No. for Lost)
     // -----------------------------------------------------------------------
+    function toggleRollField() {
+        const type = document.querySelector('input[name="report_type"]:checked').value;
+        $("#reportRollWrap").classList.toggle("hidden", type !== "lost");
+    }
+
     function renderPhotoPreviews() {
         const grid = $("#photoPreviewGrid");
         if (!state.selectedFiles.length) {
@@ -332,6 +415,9 @@
     }
 
     function setupReportForm() {
+        $$('input[name="report_type"]').forEach((r) => r.addEventListener("change", toggleRollField));
+        toggleRollField();
+
         $("#choosePhotosBtn").addEventListener("click", () => $("#reportImagesInput").click());
         $("#reportImagesInput").addEventListener("change", (e) => {
             const errBox = $("#photoErrorBox");
@@ -356,10 +442,12 @@
 
         $("#submitAnotherBtn").addEventListener("click", () => {
             $("#reportForm").reset();
+            toggleRollField();
             state.selectedFiles = [];
             renderPhotoPreviews();
             $("#reportForm").classList.remove("hidden");
             $("#reportSuccessCard").classList.add("hidden");
+            $("#reportAutoMatchBox").classList.add("hidden");
         });
 
         $("#reportForm").addEventListener("submit", async (e) => {
@@ -373,7 +461,7 @@
             fd.append("title", $("#reportTitle").value.trim());
             fd.append("category", $("#reportCategory").value);
             fd.append("location_zone", $("#reportZone").value);
-            fd.append("location", $("#reportLocation").value.trim());
+            fd.append("roll_no", $("#reportRollNo").value.trim());
             fd.append("description", $("#reportDescription").value.trim());
             state.selectedFiles.forEach((f) => fd.append("images", f));
 
@@ -385,25 +473,16 @@
                 $("#reportForm").classList.add("hidden");
                 $("#reportSuccessCard").classList.remove("hidden");
 
-                if (res.matches && res.matches.length > 0) {
-                    $("#smartMatchPanel").classList.remove("hidden");
-                    $("#smartMatchList").innerHTML = res.matches.map((m) => `
-                        <div class="p-3 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
-                            <div>
-                                <strong class="text-sm text-indigo-950">${escapeHtml(m.title)}</strong>
-                                <span class="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">${m.match_score}% Match</span>
-                                <div class="text-xs text-slate-600 mt-0.5">${escapeHtml(m.match_reason)}</div>
-                            </div>
-                            <button type="button" class="open-match px-3 py-1 rounded bg-white border border-slate-300 text-xs font-semibold text-indigo-900" data-id="${m.id}">View</button>
-                        </div>
-                    `).join("");
-                    $("#smartMatchList").querySelectorAll(".open-match").forEach((b) => {
-                        b.addEventListener("click", () => openItemModal(Number(b.dataset.id)));
-                    });
+                if (res.matched && res.pickup_code) {
+                    $("#reportSuccessTitle").textContent = "Published & Auto-Matched!";
+                    $("#reportMatchPickupCode").textContent = res.pickup_code;
+                    $("#reportAutoMatchBox").classList.remove("hidden");
+                    showToast(`Auto-Match! Pickup Code: ${res.pickup_code}`, "success");
                 } else {
-                    $("#smartMatchPanel").classList.add("hidden");
+                    $("#reportSuccessTitle").textContent = res.matched ? "Published & Auto-Matched!" : "Published!";
+                    $("#reportAutoMatchBox").classList.add("hidden");
+                    showToast(res.message || "Published!", "success");
                 }
-                showToast("Published!", "success");
             } catch (err) {
                 errBox.textContent = err.message;
                 errBox.classList.remove("hidden");
@@ -415,7 +494,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // Item Modal & Instant Claim -> 4-Digit Pickup Code
+    // Item Modal & Hidden-Zone Anti-Cheat Claim
     // -----------------------------------------------------------------------
     async function openItemModal(itemId) {
         state.activeModalItemId = itemId;
@@ -425,7 +504,8 @@
         $("#claimSuccessBox").classList.add("hidden");
         $("#claimErrorBox").classList.add("hidden");
         $("#modalClaimSection").classList.add("hidden");
-        $("#modalMatchesSection").classList.add("hidden");
+        $("#modalLockedNotice").classList.add("hidden");
+        $("#modalMatchedNotice").classList.add("hidden");
 
         try {
             const data = await apiRequest(`/api/items/${itemId}`);
@@ -444,8 +524,6 @@
             $("#modalItemRef").textContent = `Reference: ${item.reference_code}`;
             $("#modalCategory").textContent = item.category;
             $("#modalDate").textContent = item.item_date;
-            $("#modalZone").textContent = item.location_zone;
-            $("#modalLocation").textContent = item.location;
             $("#modalStatus").textContent = item.status;
             $("#modalDescription").textContent = item.description;
 
@@ -453,23 +531,11 @@
                 ? `<img src="${escapeHtml(item.image_urls[0])}" alt="${escapeHtml(item.title)}" class="w-full h-full object-contain">`
                 : placeholderSvg(item.box_code ? `Box #${item.box_code}` : "No photo");
 
-            if (item.report_type === "lost" && item.matches && item.matches.length) {
-                $("#modalMatchesSection").classList.remove("hidden");
-                $("#modalMatchesList").innerHTML = item.matches.map((m) => `
-                    <div class="p-2.5 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs">
-                        <div>
-                            <strong class="text-indigo-950">${escapeHtml(m.title)}</strong> (${m.match_score}% match)
-                            <div class="text-slate-600">${escapeHtml(m.match_reason)}</div>
-                        </div>
-                        <button type="button" class="modal-match-btn px-2.5 py-1 rounded bg-white border border-slate-300 font-semibold text-indigo-900" data-id="${m.id}">View</button>
-                    </div>
-                `).join("");
-                $("#modalMatchesList").querySelectorAll(".modal-match-btn").forEach((b) => {
-                    b.addEventListener("click", () => openItemModal(Number(b.dataset.id)));
-                });
-            }
-
-            if (item.report_type === "found" && item.status === "Active") {
+            if (item.status === "Locked") {
+                $("#modalLockedNotice").classList.remove("hidden");
+            } else if (item.status === "Match Found") {
+                $("#modalMatchedNotice").classList.remove("hidden");
+            } else if (item.report_type === "found" && item.status === "Active") {
                 $("#modalClaimSection").classList.remove("hidden");
             }
         } catch (err) {
@@ -488,10 +554,13 @@
             e.preventDefault();
             const errBox = $("#claimErrorBox");
             errBox.classList.add("hidden");
+
             try {
                 const res = await apiRequest(`/api/items/${state.activeModalItemId}/claim`, {
                     method: "POST",
                     body: JSON.stringify({
+                        roll_no: $("#claimRollNo").value.trim(),
+                        claimed_zone: $("#claimZone").value,
                         ownership_explanation: $("#claimExplanation").value.trim(),
                         claimant_contact: $("#claimContact").value.trim(),
                     }),
@@ -500,12 +569,19 @@
                 $("#claimSuccessBox").classList.remove("hidden");
                 $("#claimForm").classList.add("hidden");
                 $("#modalStatus").textContent = "Ready for Pickup";
-                showToast(`Pickup Code: ${res.pickup_code}`, "success");
+                showToast(`Verified! Pickup Code: ${res.pickup_code}`, "success");
                 if (state.currentView === "browse") loadBrowse();
                 if (state.currentView === "home") loadHome();
             } catch (err) {
                 errBox.textContent = err.message;
                 errBox.classList.remove("hidden");
+                if (err.message.toLowerCase().includes("locked")) {
+                    $("#claimForm").classList.add("hidden");
+                    $("#modalLockedNotice").classList.remove("hidden");
+                    $("#modalStatus").textContent = "Locked";
+                    if (state.currentView === "browse") loadBrowse();
+                    if (state.currentView === "home") loadHome();
+                }
             }
         });
     }

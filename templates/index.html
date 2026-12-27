@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CamFind — Smart Lost &amp; Found Box</title>
+    <title>CamFind — Hidden-Zone Auto-Match Lost &amp; Found</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -23,7 +23,7 @@
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col antialiased">
 
-    <!-- Clean 3-Tab Navigation Bar (Zero Admin Clutter) -->
+    <!-- Clean 3-Tab Navigation Bar -->
     <header class="bg-white border-b border-slate-200 sticky top-0 z-40">
         <div class="max-w-6xl mx-auto px-4 sm:px-6 flex items-center justify-between min-h-[68px] gap-4">
             <a href="#home" class="flex items-center gap-2.5 text-slate-900 no-underline shrink-0" data-nav="home">
@@ -48,7 +48,7 @@
         </div>
     </header>
 
-    <!-- Live Hardware Box Notification Bar (Auto-appears on Drop or Pickup Verify) -->
+    <!-- Live Hardware Box Notification Bar -->
     <div id="liveHardwareBanner" class="hidden bg-teal-700 text-white border-b border-teal-800">
         <div class="max-w-6xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm">
             <div class="flex items-center gap-2.5">
@@ -78,13 +78,13 @@
                     <div class="lg:col-span-7">
                         <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200 mb-3">
                             <span class="w-2 h-2 rounded-full bg-teal-600"></span>
-                            Zero-Admin 2-Way Hardware Box + Portal
+                            Hidden-Zone Auto-Match + 2-Way Hardware Box
                         </span>
                         <h1 class="text-3xl sm:text-4xl font-bold text-indigo-950 tracking-tight mb-3">
-                            Drop at the Box. Claim with a Code.
+                            Smart Lost &amp; Found. Fair Claiming.
                         </h1>
                         <p class="text-slate-600 text-base mb-6 max-w-xl">
-                            Press <strong>FOUND</strong> + <strong>1–5</strong> + <strong>#</strong> on the CamFind Arduino Box to auto-publish items instantly. Owners claim online to get a secret 4-digit Pickup Code and verify collection right on the box.
+                            Both <strong>Lost</strong> and <strong>Found</strong> students use the CamFind Box or Portal. Campus zones stay hidden from the public so the system can auto-match reports and verify real owners before revealing a 4-digit Pickup Code.
                         </p>
                         <div class="flex flex-wrap gap-3">
                             <button type="button" data-nav-btn="browse" class="px-5 py-2.5 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white font-semibold text-sm transition">
@@ -96,46 +96,76 @@
                         </div>
                     </div>
 
-                    <!-- 3-Step Automatic Flow -->
+                    <!-- How Both Lost & Found Work -->
                     <div class="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-2xl p-5 shadow-sm">
-                        <h2 class="text-xs font-bold text-indigo-950 uppercase tracking-wide mb-3">Automatic 3-Step Workflow</h2>
+                        <h2 class="text-xs font-bold text-indigo-950 uppercase tracking-wide mb-3">How Lost &amp; Found Connect</h2>
                         <ol class="space-y-2.5 text-sm text-slate-700">
                             <li class="flex gap-2.5">
-                                <span class="w-6 h-6 rounded-full bg-teal-600 text-white text-xs font-bold flex items-center justify-center shrink-0">1</span>
-                                <span><strong>Finder Drops Item:</strong> Press <strong>FOUND</strong> + <strong>1–5</strong> + <strong>#</strong> on the Box &rarr; auto-publishes here!</span>
+                                <span class="w-6 h-6 rounded-full bg-red-600 text-white text-xs font-bold flex items-center justify-center shrink-0">1</span>
+                                <span><strong>Lost Man (Red):</strong> Press <strong>LOST</strong> &rarr; Item (1–5) &rarr; Hidden Zone (1–5) &rarr; Roll No. &rarr; <strong>#</strong>.</span>
                             </li>
                             <li class="flex gap-2.5">
-                                <span class="w-6 h-6 rounded-full bg-indigo-900 text-white text-xs font-bold flex items-center justify-center shrink-0">2</span>
-                                <span><strong>Owner Claims Online:</strong> Click <strong>Claim</strong> on the item to receive a private 4-digit Pickup Code.</span>
+                                <span class="w-6 h-6 rounded-full bg-teal-600 text-white text-xs font-bold flex items-center justify-center shrink-0">2</span>
+                                <span><strong>Found Man (Green):</strong> Press <strong>FOUND</strong> &rarr; Item (1–5) &rarr; Hidden Zone (1–5) &rarr; <strong>#</strong> &amp; drop in box.</span>
                             </li>
                             <li class="flex gap-2.5">
-                                <span class="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">3</span>
-                                <span><strong>Collect at Box:</strong> Press <strong>C</strong> &rarr; enter the 4-digit code &rarr; <strong>#</strong>. Green LED verifies pickup &amp; marks Returned!</span>
+                                <span class="w-6 h-6 rounded-full bg-indigo-900 text-white text-xs font-bold flex items-center justify-center shrink-0">3</span>
+                                <span><strong>Auto-Match or Claim:</strong> Same Item + Zone unlocks a <strong>4-digit Pickup Code</strong> (2 tries max to stop guessing!).</span>
+                            </li>
+                            <li class="flex gap-2.5">
+                                <span class="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">4</span>
+                                <span><strong>Collect at Box:</strong> Press <strong>C</strong> &rarr; code &rarr; <strong>#</strong>. Green LED verifies pickup &amp; marks Returned!</span>
                             </li>
                         </ol>
                     </div>
                 </div>
             </div>
 
-            <!-- Keypad Preset Legend + Quick Simulator (For Demos Without Arduino Plugged In) -->
+            <!-- Lost Man: Check My Auto-Match / Pickup Code -->
             <div class="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
-                <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
-                    <div class="text-xs text-slate-700 flex flex-wrap items-center gap-2">
-                        <strong class="text-indigo-950">Keypad Codes:</strong>
-                        <span class="px-2 py-0.5 rounded bg-slate-100 font-mono">1 = Pen / Stationery</span>
-                        <span class="px-2 py-0.5 rounded bg-slate-100 font-mono">2 = Calculator / Tech</span>
-                        <span class="px-2 py-0.5 rounded bg-slate-100 font-mono">3 = Water Bottle</span>
-                        <span class="px-2 py-0.5 rounded bg-slate-100 font-mono">4 = ID / Keys</span>
-                        <span class="px-2 py-0.5 rounded bg-slate-100 font-mono">5 = Other</span>
+                <div class="bg-indigo-950 text-white rounded-2xl p-4 sm:p-5 shadow-sm">
+                    <div class="flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <h2 class="text-sm sm:text-base font-bold">Lost Something? Check Your Auto-Match Code</h2>
+                            <p class="text-xs text-indigo-200">Enter the Student Roll No. you submitted on the Box or Website to see if a Found item matched your hidden zone.</p>
+                        </div>
+                        <form id="homeRollCheckForm" class="flex items-center gap-2 w-full sm:w-auto">
+                            <input type="text" id="homeRollCheckInput" maxlength="20" placeholder="Roll No. (e.g. 3045)"
+                                class="flex-1 sm:w-44 px-3 py-2 rounded-lg text-xs font-mono text-slate-900 bg-white border border-indigo-200">
+                            <button type="submit" class="px-4 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 text-indigo-950 font-bold text-xs whitespace-nowrap">
+                                Check Code
+                            </button>
+                        </form>
                     </div>
-                    <div class="flex flex-wrap items-center gap-2">
-                        <button type="button" id="simDropPenBtn" class="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
-                            Simulate Box Drop (1: Pen)
-                        </button>
+                    <div id="homeRollCheckResult" class="hidden mt-3 pt-3 border-t border-indigo-800 space-y-2 text-xs"></div>
+                </div>
+            </div>
+
+            <!-- Keypad Codes + Live Hardware Simulator (Works With or Without Arduino) -->
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
+                <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <div class="text-xs text-slate-700 flex flex-wrap items-center gap-1.5">
+                            <strong class="text-indigo-950 mr-1">Box Keypad (1–5):</strong>
+                            <span class="px-2 py-0.5 rounded bg-slate-100 font-mono">Items: 1=Pen, 2=Tech, 3=Bottle, 4=ID, 5=Other</span>
+                            <span class="px-2 py-0.5 rounded bg-teal-50 text-teal-900 border border-teal-200 font-mono">Hidden Zones: 1=Library, 2=Canteen, 3=Main Blk, 4=Lab, 5=Class</span>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="text-xs font-semibold text-slate-500">Demo Simulator:</span>
+                            <button type="button" id="simLostPenBtn" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold">
+                                1. Sim Lost Box (Pen, Canteen, #3045)
+                            </button>
+                            <button type="button" id="simFoundPenBtn" class="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
+                                2. Sim Found Box (Pen, Canteen)
+                            </button>
+                        </div>
                         <form id="simVerifyForm" class="flex items-center gap-1.5">
                             <input type="text" id="simPickupInput" maxlength="4" placeholder="4-digit pickup" class="w-28 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono">
                             <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white text-xs font-semibold">
-                                Verify Pickup
+                                3. Verify Pickup
                             </button>
                         </form>
                     </div>
@@ -147,19 +177,19 @@
                 <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
                     <div class="bg-white border border-slate-200 border-t-4 border-t-indigo-900 rounded-xl p-4 shadow-sm">
                         <span class="text-xs font-semibold text-slate-500 uppercase">Total Items</span>
-                        <strong id="statTotal" class="block text-2xl sm:text-3xl font-bold text-indigo-950 mt-1">—</strong>
+                        <strong id="statTotal" class="block text-2xl sm:text-3xl font-bold text-indigo-950 mt-1">&mdash;</strong>
                     </div>
                     <div class="bg-white border border-slate-200 border-t-4 border-t-red-600 rounded-xl p-4 shadow-sm">
                         <span class="text-xs font-semibold text-slate-500 uppercase">Lost</span>
-                        <strong id="statLost" class="block text-2xl sm:text-3xl font-bold text-red-700 mt-1">—</strong>
+                        <strong id="statLost" class="block text-2xl sm:text-3xl font-bold text-red-700 mt-1">&mdash;</strong>
                     </div>
                     <div class="bg-white border border-slate-200 border-t-4 border-t-teal-600 rounded-xl p-4 shadow-sm">
                         <span class="text-xs font-semibold text-slate-500 uppercase">Found</span>
-                        <strong id="statFound" class="block text-2xl sm:text-3xl font-bold text-teal-700 mt-1">—</strong>
+                        <strong id="statFound" class="block text-2xl sm:text-3xl font-bold text-teal-700 mt-1">&mdash;</strong>
                     </div>
                     <div class="bg-white border border-slate-200 border-t-4 border-t-emerald-600 rounded-xl p-4 shadow-sm">
                         <span class="text-xs font-semibold text-slate-500 uppercase">Returned</span>
-                        <strong id="statReturned" class="block text-2xl sm:text-3xl font-bold text-emerald-700 mt-1">—</strong>
+                        <strong id="statReturned" class="block text-2xl sm:text-3xl font-bold text-emerald-700 mt-1">&mdash;</strong>
                     </div>
                 </div>
             </div>
@@ -184,7 +214,7 @@
                 <div class="flex flex-wrap items-center justify-between gap-4 mb-5">
                     <div>
                         <h1 class="text-2xl font-bold text-indigo-950">Browse &amp; Claim Items</h1>
-                        <p class="text-sm text-slate-600">Items dropped in the CamFind Box appear here automatically.</p>
+                        <p class="text-sm text-slate-600">Campus zones are hidden on public cards so only the real owner can verify and claim.</p>
                     </div>
                     <button type="button" data-nav-btn="report" class="px-4 py-2 rounded-lg bg-indigo-900 hover:bg-indigo-950 text-white text-sm font-semibold">
                         + Report Online
@@ -193,7 +223,7 @@
 
                 <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm mb-6">
                     <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                        <input type="search" id="searchInput" placeholder="Search item, location, or Box #..."
+                        <input type="search" id="searchInput" placeholder="Search item name, ref, or Box #..."
                             class="sm:col-span-2 px-3 py-2 border border-slate-300 rounded-lg text-sm">
                         <select id="filterType" class="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
                             <option value="">All (Lost &amp; Found)</option>
@@ -220,27 +250,30 @@
         </section>
 
         <!-- =========================================================
-             TAB 3: REPORT ONLINE (Optional Web Form + Photo Upload)
+             TAB 3: REPORT ONLINE (Hidden Zone + Auto-Match + Optional Photo)
              ========================================================= -->
         <section id="view-report" class="view-section hidden">
             <div class="max-w-2xl mx-auto px-4 sm:px-6 py-8">
                 <h1 class="text-2xl font-bold text-indigo-950 mb-1">Report an Item Online</h1>
-                <p class="text-sm text-slate-600 mb-5">Prefer to add a photo or report a lost item online? Submit below.</p>
+                <p class="text-sm text-slate-600 mb-5">Your selected Campus Zone is stored privately for Auto-Match and anti-cheat verification.</p>
 
                 <div id="reportSuccessCard" class="hidden space-y-4 mb-6">
                     <div class="bg-emerald-50 border border-emerald-300 rounded-xl p-5">
-                        <h2 class="text-lg font-bold text-emerald-800">Published!</h2>
+                        <h2 id="reportSuccessTitle" class="text-lg font-bold text-emerald-800">Published!</h2>
                         <p class="text-sm text-emerald-900 mt-1">Reference: <strong id="generatedRefCode" class="font-mono">CF-2026-0000</strong></p>
+                        <div id="reportAutoMatchBox" class="hidden mt-3 p-3.5 bg-white border border-emerald-300 rounded-xl text-xs">
+                            <strong class="block text-emerald-800 text-sm mb-1">Auto-Match Found!</strong>
+                            <p class="text-slate-700 mb-2">A Found item with the same category and hidden campus zone is already in the CamFind Box:</p>
+                            <div class="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-center mb-2">
+                                <span class="block text-[11px] text-slate-600">Your 4-Digit Box Pickup Code</span>
+                                <strong id="reportMatchPickupCode" class="text-2xl font-mono tracking-widest text-indigo-950">0000</strong>
+                            </div>
+                            <p class="text-slate-600">Go to the box, press <strong>C</strong>, type this code, and press <strong>#</strong>!</p>
+                        </div>
                         <div class="flex flex-wrap gap-2.5 mt-4">
                             <button type="button" data-nav-btn="browse" class="px-4 py-2 rounded-lg bg-indigo-900 text-white text-xs font-semibold">View in Browse Items</button>
                             <button type="button" id="submitAnotherBtn" class="px-4 py-2 rounded-lg bg-white border border-slate-300 text-indigo-900 text-xs font-semibold">Submit Another</button>
                         </div>
-                    </div>
-
-                    <div id="smartMatchPanel" class="hidden bg-white border border-indigo-200 rounded-xl p-5 shadow-sm">
-                        <h3 class="text-base font-bold text-indigo-950 mb-1">Smart Match Finder</h3>
-                        <p class="text-xs text-slate-600 mb-3">Possible Found items matching your Lost report:</p>
-                        <div id="smartMatchList" class="space-y-2.5"></div>
                     </div>
                 </div>
 
@@ -249,7 +282,7 @@
 
                     <div class="grid grid-cols-2 gap-3">
                         <label class="flex items-center gap-2 px-3 py-2.5 border border-slate-300 rounded-lg cursor-pointer bg-slate-50">
-                            <input type="radio" name="report_type" value="lost" checked class="accent-indigo-900">
+                            <input type="radio" name="report_type" value="lost" checked class="accent-red-600">
                             <span class="text-sm font-semibold text-red-700">Lost Item</span>
                         </label>
                         <label class="flex items-center gap-2 px-3 py-2.5 border border-slate-300 rounded-lg cursor-pointer bg-slate-50">
@@ -279,27 +312,33 @@
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                            <label for="reportZone" class="block text-xs font-semibold text-slate-700 mb-1">Campus Location *</label>
+                            <label for="reportZone" class="block text-xs font-semibold text-slate-700 mb-1">
+                                Hidden Campus Zone * <span class="text-[11px] font-normal text-teal-700">(Kept private)</span>
+                            </label>
                             <select id="reportZone" class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-                                <option value="Classroom Block">Classroom Block</option>
-                                <option value="Main Library">Main Library</option>
-                                <option value="Central Canteen">Central Canteen</option>
-                                <option value="Main Academic Block">Main Academic Block</option>
-                                <option value="Computer Laboratory">Computer Laboratory</option>
+                                <option value="Main Library">1. Main Library</option>
+                                <option value="Central Canteen">2. Central Canteen</option>
+                                <option value="Main Academic Block">3. Main Academic Block</option>
+                                <option value="Computer Laboratory">4. Computer Laboratory</option>
+                                <option value="Classroom Block">5. Classroom Block</option>
                                 <option value="Engineering Workshop">Engineering Workshop</option>
                                 <option value="Other Campus Area">Other Campus Area</option>
                             </select>
                         </div>
-                        <div>
-                            <label for="reportLocation" class="block text-xs font-semibold text-slate-700 mb-1">Specific Spot *</label>
-                            <input type="text" id="reportLocation" required maxlength="120" placeholder="e.g., Room B-204"
-                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm">
+                        <div id="reportRollWrap">
+                            <label for="reportRollNo" class="block text-xs font-semibold text-slate-700 mb-1">
+                                Student Roll No. * <span class="text-[11px] font-normal text-slate-500">(For Auto-Match)</span>
+                            </label>
+                            <input type="text" id="reportRollNo" maxlength="20" placeholder="e.g., 3045 or 23CS045"
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono">
                         </div>
                     </div>
 
                     <div>
-                        <label for="reportDescription" class="block text-xs font-semibold text-slate-700 mb-1">Description *</label>
-                        <textarea id="reportDescription" rows="2" required maxlength="600" placeholder="Color, brand, or identifying details..."
+                        <label for="reportDescription" class="block text-xs font-semibold text-slate-700 mb-1">
+                            Public Description * <span class="text-[11px] font-normal text-slate-500">(Do not write the zone here!)</span>
+                        </label>
+                        <textarea id="reportDescription" rows="2" required maxlength="600" placeholder="Brief item details without leaking the campus location..."
                             class="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"></textarea>
                     </div>
 
@@ -323,7 +362,7 @@
         </section>
     </main>
 
-    <!-- Item Details & Instant Pickup Code Modal -->
+    <!-- Item Details & Hidden-Zone Claim Modal -->
     <div id="itemModal" class="hidden fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50" role="dialog" aria-modal="true">
         <div class="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 relative shadow-2xl">
             <button type="button" id="modalCloseBtn" aria-label="Close" class="absolute top-3.5 right-4 text-2xl leading-none text-slate-400 hover:text-slate-700">&times;</button>
@@ -334,27 +373,29 @@
             <div id="modalMainImageWrap" class="w-full h-52 bg-slate-100 border border-slate-200 rounded-xl overflow-hidden flex items-center justify-center mb-4"></div>
 
             <div class="grid grid-cols-2 gap-2 bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs mb-3">
-                <div><strong>Category:</strong> <span id="modalCategory">—</span></div>
-                <div><strong>Date:</strong> <span id="modalDate">—</span></div>
-                <div><strong>Location:</strong> <span id="modalZone">—</span> (<span id="modalLocation">—</span>)</div>
-                <div><strong>Status:</strong> <span id="modalStatus">—</span></div>
+                <div><strong>Category:</strong> <span id="modalCategory">&mdash;</span></div>
+                <div><strong>Date:</strong> <span id="modalDate">&mdash;</span></div>
+                <div><strong>Campus Zone:</strong> <span class="text-teal-700 font-semibold">Hidden (Verify to Claim)</span></div>
+                <div><strong>Status:</strong> <span id="modalStatus">&mdash;</span></div>
             </div>
 
             <p id="modalDescription" class="text-sm text-slate-700 mb-4"></p>
 
-            <!-- Smart Matches for Lost Items -->
-            <div id="modalMatchesSection" class="hidden pt-4 border-t border-slate-200">
-                <h3 class="text-sm font-bold text-indigo-950 mb-2">Possible Matching Found Items</h3>
-                <div id="modalMatchesList" class="space-y-2"></div>
+            <div id="modalLockedNotice" class="hidden bg-red-50 border border-red-200 text-red-800 rounded-xl p-3.5 text-xs mb-3">
+                <strong>Item Locked:</strong> Too many wrong campus zone guesses were entered. Please verify ownership at the campus desk.
             </div>
 
-            <!-- Instant Claim -> Reveals 4-Digit Pickup Code -->
+            <div id="modalMatchedNotice" class="hidden bg-teal-50 border border-teal-200 text-teal-900 rounded-xl p-3.5 text-xs mb-3">
+                <strong>Auto-Matched!</strong> This item matched a Lost report with the same hidden Campus Zone. If you are the owner, enter your Roll No. in the <em>Check Your Auto-Match Code</em> bar on Home to view your Pickup Code!
+            </div>
+
+            <!-- Hidden-Zone Verification Claim Form -> Reveals 4-Digit Pickup Code -->
             <div id="modalClaimSection" class="hidden pt-4 border-t border-slate-200">
-                <h3 class="text-sm font-bold text-indigo-950 mb-1">Claim &amp; Get Pickup Code</h3>
-                <p class="text-xs text-slate-600 mb-3">Enter a brief identifying detail to receive your 4-digit CamFind Box Pickup Code.</p>
+                <h3 class="text-sm font-bold text-indigo-950 mb-1">Verify Campus Zone &amp; Claim</h3>
+                <p class="text-xs text-slate-600 mb-3">Select where you lost this item and enter your Roll No. (max <strong>2 attempts</strong> before lock).</p>
 
                 <div id="claimSuccessBox" class="hidden bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl p-4 text-xs mb-3">
-                    <strong class="text-sm block text-emerald-800 mb-1">Claim Confirmed!</strong>
+                    <strong class="text-sm block text-emerald-800 mb-1">Zone Verified!</strong>
                     <div class="my-2 p-2.5 bg-white border border-emerald-300 rounded-lg text-center">
                         <span class="block text-[11px] text-slate-500">Your 4-Digit Pickup Code</span>
                         <strong id="claimPickupCode" class="text-2xl font-mono tracking-widest text-indigo-950">0000</strong>
@@ -364,12 +405,32 @@
 
                 <form id="claimForm" class="space-y-2.5">
                     <div id="claimErrorBox" class="hidden bg-red-50 border border-red-200 text-red-700 rounded-lg p-2.5 text-xs"></div>
-                    <textarea id="claimExplanation" rows="2" required placeholder="Identifying detail (e.g., Blue Parker pen with silver clip)..."
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                            <label for="claimRollNo" class="block text-[11px] font-semibold text-slate-700 mb-1">Student Roll No. *</label>
+                            <input type="text" id="claimRollNo" required maxlength="20" placeholder="e.g. 3045 or 23CS045"
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-mono">
+                        </div>
+                        <div>
+                            <label for="claimZone" class="block text-[11px] font-semibold text-slate-700 mb-1">Where did you lose it? *</label>
+                            <select id="claimZone" required class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white">
+                                <option value="">Select hidden zone...</option>
+                                <option value="Main Library">Main Library</option>
+                                <option value="Central Canteen">Central Canteen</option>
+                                <option value="Main Academic Block">Main Academic Block</option>
+                                <option value="Computer Laboratory">Computer Laboratory</option>
+                                <option value="Classroom Block">Classroom Block</option>
+                                <option value="Engineering Workshop">Engineering Workshop</option>
+                                <option value="Other Campus Area">Other Campus Area</option>
+                            </select>
+                        </div>
+                    </div>
+                    <textarea id="claimExplanation" rows="2" required placeholder="Brief identifying detail (e.g. Blue Cello pen, cracked cap)..."
                         class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"></textarea>
-                    <input type="text" id="claimContact" placeholder="Optional contact (for records)"
+                    <input type="text" id="claimContact" placeholder="Optional contact (kept private)"
                         class="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs">
                     <button type="submit" id="claimSubmitBtn" class="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold">
-                        Claim &amp; Get Pickup Code
+                        Verify Zone &amp; Get Pickup Code
                     </button>
                 </form>
             </div>
@@ -378,7 +439,7 @@
 
     <footer class="bg-white border-t border-slate-200 py-5 mt-8">
         <div class="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-            <span><strong class="text-indigo-950">CamFind</strong> &mdash; Zero-Admin Hardware Box + Web Portal</span>
+            <span><strong class="text-indigo-950">CamFind</strong> &mdash; Hidden-Zone Auto-Match + Hardware Box</span>
             <div class="flex gap-4">
                 <a href="#home" data-nav="home" class="hover:text-indigo-900">Home</a>
                 <a href="#browse" data-nav="browse" class="hover:text-indigo-900">Browse &amp; Claim</a>
