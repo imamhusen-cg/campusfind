@@ -1,22 +1,37 @@
 /*
- * camfind_box.ino - Enhanced 2-Way Arduino Uno sketch for CamFind Drop Box
+ * camfind_box.ino - 2-Way Arduino Uno sketch for CamFind Drop Box (I2C 16x2 LCD Version)
+ *
+ * Libraries required in Arduino IDE (Sketch -> Include Library -> Manage Libraries):
+ *   1. "LiquidCrystal I2C" by Frank de Brabander (or Marco Schwartz)
+ *   2. "Keypad" by Mark Stanley, Alexander Brevig
  *
  * Wiring:
- * - 16x2 LCD: RS=12, E=11, D4=10, D5=9, D6=8, D7=7 (+ 10kOhm Pot on V0)
- * - 4x4 Keypad: Rows = 6, 5, 4, 3 | Cols = 2, A0, A1, A2
- * - Buttons: Red LOST = A3, Green FOUND = A4 (internal INPUT_PULLUP)
- * - LEDs (with 220Ohm resistors): Red = A5, Green = 13
+ * - I2C 16x2 LCD (4 wires only!):
+ *     GND -> Breadboard '-' (GND)
+ *     VCC -> Breadboard '+' (5V)
+ *     SDA -> Arduino A4
+ *     SCL -> Arduino A5
+ *   (Note: If LCD lights up with no text after adjusting the blue pot on the back,
+ *    try changing 0x27 below to 0x3F.)
  *
- * 3 Modes:
- * 1. Green FOUND button: Item (1-5) -> Hidden Zone (1-5) -> #
- * 2. Red LOST button:    Item (1-5) -> Hidden Zone (1-5) -> Roll No. (3-8 chars) -> #
- * 3. Press 'C' key:      4-digit Pickup Code -> # -> Green LED if valid!
+ * - 4x4 Matrix Keypad (8 wires):
+ *     Rows 1-4 -> Arduino 6, 5, 4, 3
+ *     Cols 1-4 -> Arduino 2, A0, A1, A2
+ *
+ * - 2 Push Buttons (internal INPUT_PULLUP, other leg to GND):
+ *     Red LOST button   -> Arduino 10
+ *     Green FOUND button-> Arduino 11
+ *
+ * - 2 LEDs (with 220Ohm resistors to pins, short leg '-' to GND):
+ *     Red LED   -> Arduino 12
+ *     Green LED -> Arduino 13
  */
 
-#include <LiquidCrystal.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
 #include <Keypad.h>
 
-LiquidCrystal lcd(12, 11, 10, 9, 8, 7);
+LiquidCrystal_I2C lcd(0x27, 16, 2);  // Change 0x27 to 0x3F if needed
 
 const byte ROWS = 4;
 const byte COLS = 4;
@@ -31,9 +46,9 @@ byte rowPins[ROWS] = {6, 5, 4, 3};
 byte colPins[COLS] = {2, A0, A1, A2};
 Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
 
-const int BTN_LOST  = A3;
-const int BTN_FOUND = A4;
-const int LED_RED   = A5;
+const int BTN_LOST  = 10;
+const int BTN_FOUND = 11;
+const int LED_RED   = 12;
 const int LED_GREEN = 13;
 
 String mode = "";        // "FOUND", "LOST", or "COLLECT"
@@ -172,7 +187,8 @@ void setup() {
   pinMode(LED_RED, OUTPUT);
   pinMode(LED_GREEN, OUTPUT);
 
-  lcd.begin(16, 2);
+  lcd.init();
+  lcd.backlight();
   showWelcome();
 }
 

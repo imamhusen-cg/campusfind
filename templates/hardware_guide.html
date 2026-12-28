@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CamFind Hardware Setup — Interactive Visual Guide</title>
+  <title>CamFind Hardware Setup &mdash; I2C LCD Visual Guide</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -58,12 +58,12 @@
     <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
       <div>
         <div class="flex flex-wrap items-center gap-2 mb-1">
-          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-900 text-white">1st-Timer Friendly</span>
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-700 text-white">No Soldering (I2C LCD)</span>
           <span class="text-xs text-slate-500 font-mono">Matches hardware/camfind_box.ino</span>
         </div>
         <h1 class="text-xl sm:text-2xl font-bold text-indigo-950">CamFind Hardware Box &mdash; Step-by-Step Visual Setup</h1>
         <p class="text-xs sm:text-sm text-slate-600 mt-0.5">
-          Keep USB unplugged while wiring Steps 1&ndash;5. Click each step (or Auto-Play) to see only the exact wires for that step.
+          Updated for your <strong>4-pin I2C 16&times;2 LCD</strong> (only 4 wires, no external potentiometer needed!). Keep USB unplugged during Steps 1&ndash;5.
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -88,14 +88,14 @@
           <span id="diagramCaption" class="text-xs font-semibold text-indigo-950">Visual Wiring Diagram &mdash; Step 1</span>
           <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600">
             <span class="inline-flex items-center gap-1"><span class="w-3 h-1.5 rounded bg-red-500 inline-block"></span>5V / Lost</span>
-            <span class="inline-flex items-center gap-1"><span class="w-3 h-1.5 rounded bg-sky-500 inline-block"></span>GND</span>
-            <span class="inline-flex items-center gap-1"><span class="w-3 h-1.5 rounded bg-amber-500 inline-block"></span>Signal</span>
+            <span class="inline-flex items-center gap-1"><span class="w-3 h-1.5 rounded bg-sky-500 inline-block"></span>GND / I2C</span>
             <span class="inline-flex items-center gap-1"><span class="w-3 h-1.5 rounded bg-emerald-500 inline-block"></span>Found</span>
+            <span class="inline-flex items-center gap-1"><span class="w-3 h-1.5 rounded bg-purple-400 inline-block"></span>Keypad</span>
           </div>
         </div>
 
         <div class="w-full overflow-x-auto">
-          <svg id="wiringSvg" viewBox="0 0 820 500" class="w-full min-w-[680px] h-auto rounded-xl border border-slate-200" role="img" aria-label="Arduino Uno CamFind wiring diagram">
+          <svg id="wiringSvg" viewBox="0 0 820 500" class="w-full min-w-[680px] h-auto rounded-xl border border-slate-200" role="img" aria-label="Arduino Uno CamFind I2C wiring diagram">
             <rect x="0" y="0" width="820" height="500" rx="12" fill="#0f172a" />
 
             <!-- ARDUINO UNO -->
@@ -105,15 +105,16 @@
               <text x="14" y="226" fill="#cbd5e1" font-size="12" font-family="monospace">USB</text>
               <text x="64" y="160" fill="#ffffff" font-size="14" font-weight="bold">ARDUINO UNO</text>
 
+              <!-- Digital Pins (Right edge: 13..2) -->
               <rect x="218" y="150" width="22" height="252" rx="4" fill="#0f172a" />
               <g font-size="12" font-family="monospace" fill="#e2e8f0" text-anchor="end">
                 <text x="212" y="167">13 (GRN LED)</text><circle cx="229" cy="163" r="4" fill="#34d399" />
-                <text x="212" y="187">12 (LCD RS)</text><circle cx="229" cy="183" r="4" fill="#facc15" />
-                <text x="212" y="207">11 (LCD E)</text><circle cx="229" cy="203" r="4" fill="#facc15" />
-                <text x="212" y="227">10 (LCD D4)</text><circle cx="229" cy="223" r="4" fill="#facc15" />
-                <text x="212" y="247">9  (LCD D5)</text><circle cx="229" cy="243" r="4" fill="#facc15" />
-                <text x="212" y="267">8  (LCD D6)</text><circle cx="229" cy="263" r="4" fill="#facc15" />
-                <text x="212" y="287">7  (LCD D7)</text><circle cx="229" cy="283" r="4" fill="#facc15" />
+                <text x="212" y="187">12 (RED LED)</text><circle cx="229" cy="183" r="4" fill="#f87171" />
+                <text x="212" y="207">11 (BTN FND)</text><circle cx="229" cy="203" r="4" fill="#34d399" />
+                <text x="212" y="227">10 (BTN LST)</text><circle cx="229" cy="223" r="4" fill="#f87171" />
+                <text x="212" y="247">9  (free)</text><circle cx="229" cy="243" r="4" fill="#475569" />
+                <text x="212" y="267">8  (free)</text><circle cx="229" cy="263" r="4" fill="#475569" />
+                <text x="212" y="287">7  (free)</text><circle cx="229" cy="283" r="4" fill="#475569" />
                 <text x="212" y="307">6  (KP Row1)</text><circle cx="229" cy="303" r="4" fill="#c084fc" />
                 <text x="212" y="327">5  (KP Row2)</text><circle cx="229" cy="323" r="4" fill="#c084fc" />
                 <text x="212" y="347">4  (KP Row3)</text><circle cx="229" cy="343" r="4" fill="#c084fc" />
@@ -121,6 +122,7 @@
                 <text x="212" y="387">2  (KP Col1)</text><circle cx="229" cy="383" r="4" fill="#38bdf8" />
               </g>
 
+              <!-- Power & Analog Pins (Left side: 5V, GND, A0..A5) -->
               <rect x="34" y="245" width="22" height="165" rx="4" fill="#0f172a" />
               <g font-size="12" font-family="monospace" fill="#e2e8f0" text-anchor="start">
                 <circle cx="45" cy="259" r="4" fill="#ef4444" /><text x="61" y="263">5V</text>
@@ -128,9 +130,9 @@
                 <circle cx="45" cy="305" r="4" fill="#38bdf8" /><text x="61" y="309">A0 (KP C2)</text>
                 <circle cx="45" cy="325" r="4" fill="#38bdf8" /><text x="61" y="329">A1 (KP C3)</text>
                 <circle cx="45" cy="345" r="4" fill="#38bdf8" /><text x="61" y="349">A2 (KP C4)</text>
-                <circle cx="45" cy="365" r="4" fill="#f87171" /><text x="61" y="369">A3 (BTN LST)</text>
-                <circle cx="45" cy="385" r="4" fill="#34d399" /><text x="61" y="389">A4 (BTN FND)</text>
-                <circle cx="45" cy="405" r="4" fill="#f87171" /><text x="61" y="409">A5 (RED LED)</text>
+                <circle cx="45" cy="365" r="4" fill="#475569" /><text x="61" y="369">A3 (free)</text>
+                <circle cx="45" cy="385" r="4" fill="#facc15" /><text x="61" y="389">A4 (LCD SDA)</text>
+                <circle cx="45" cy="405" r="4" fill="#fb923c" /><text x="61" y="409">A5 (LCD SCL)</text>
               </g>
             </g>
 
@@ -144,33 +146,37 @@
               <text x="455" y="51" fill="#475569" font-size="12" font-weight="bold">BREADBOARD POWER RAILS (+5V &amp; -GND)</text>
             </g>
 
-            <!-- 16x2 LCD + 10K POT -->
+            <!-- I2C 16x2 LCD (4 PINS ONLY!) -->
             <g id="comp-lcd">
-              <rect x="330" y="96" width="295" height="106" rx="8" fill="#15803d" stroke="#86efac" stroke-width="2" />
-              <rect x="348" y="110" width="258" height="54" rx="4" fill="#1d4ed8" stroke="#93c5fd" stroke-width="1.5" />
+              <rect x="330" y="96" width="320" height="106" rx="8" fill="#15803d" stroke="#86efac" stroke-width="2" />
+              <rect x="348" y="110" width="250" height="54" rx="4" fill="#1d4ed8" stroke="#93c5fd" stroke-width="1.5" />
               <text x="364" y="133" fill="#ffffff" font-size="13" font-family="monospace" font-weight="bold">CAMFIND DROP BOX</text>
               <text x="364" y="152" fill="#dbeafe" font-size="13" font-family="monospace">FND/LST | C=Pick</text>
-              <text x="342" y="186" fill="#dcfce7" font-size="12" font-family="monospace">VSS VDD V0 RS RW E D4-D7 A K</text>
+              <text x="348" y="186" fill="#dcfce7" font-size="12" font-family="monospace">I2C Adapter Attached (4 Pins Only)</text>
 
-              <rect x="655" y="102" width="115" height="84" rx="8" fill="#1e293b" stroke="#94a3b8" stroke-width="1.5" />
-              <circle cx="712" cy="134" r="18" fill="#3b82f6" stroke="#e2e8f0" stroke-width="2" />
-              <line x1="712" y1="134" x2="724" y2="122" stroke="#ffffff" stroke-width="3" stroke-linecap="round" />
-              <text x="665" y="176" fill="#e2e8f0" font-size="12" font-family="monospace">10k POT (V0)</text>
+              <!-- 4-Pin I2C Side Header -->
+              <rect x="656" y="102" width="120" height="94" rx="8" fill="#1e293b" stroke="#facc15" stroke-width="1.5" />
+              <g font-size="12" font-family="monospace" fill="#f8fafc">
+                <circle cx="672" cy="118" r="4" fill="#38bdf8" /><text x="684" y="122">GND &rarr; -</text>
+                <circle cx="672" cy="138" r="4" fill="#ef4444" /><text x="684" y="142">VCC &rarr; +</text>
+                <circle cx="672" cy="158" r="4" fill="#facc15" /><text x="684" y="162">SDA &rarr; A4</text>
+                <circle cx="672" cy="178" r="4" fill="#fb923c" /><text x="684" y="182">SCL &rarr; A5</text>
+              </g>
             </g>
 
             <!-- PUSH BUTTONS & LEDS -->
             <g id="comp-buttons-leds">
               <rect x="330" y="232" width="205" height="92" rx="10" fill="#1e293b" stroke="#f87171" stroke-width="1.5" />
               <circle cx="372" cy="272" r="16" fill="#dc2626" stroke="#fecaca" stroke-width="2" />
-              <text x="355" y="308" fill="#fca5a5" font-size="12" font-weight="bold">LOST (A3)</text>
+              <text x="345" y="308" fill="#fca5a5" font-size="12" font-weight="bold">LOST (Pin 10)</text>
 
               <circle cx="468" cy="264" r="11" fill="#ef4444" stroke="#fecaca" stroke-width="2" />
               <rect x="454" y="286" width="28" height="9" rx="2" fill="#d97706" stroke="#fde68a" stroke-width="1" />
-              <text x="436" y="314" fill="#fca5a5" font-size="12" font-weight="bold">RED + 220&#937; (A5)</text>
+              <text x="436" y="314" fill="#fca5a5" font-size="12" font-weight="bold">RED + 220&#937; (12)</text>
 
               <rect x="560" y="232" width="215" height="92" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.5" />
               <circle cx="602" cy="272" r="16" fill="#16a34a" stroke="#bbf7d0" stroke-width="2" />
-              <text x="580" y="308" fill="#86efac" font-size="12" font-weight="bold">FOUND (A4)</text>
+              <text x="572" y="308" fill="#86efac" font-size="12" font-weight="bold">FOUND (Pin 11)</text>
 
               <circle cx="705" cy="264" r="11" fill="#22c55e" stroke="#bbf7d0" stroke-width="2" />
               <rect x="691" y="286" width="28" height="9" rx="2" fill="#d97706" stroke="#fde68a" stroke-width="1" />
@@ -187,7 +193,7 @@
                 <rect x="548" y="394" width="212" height="32" rx="6" fill="#0c4a6e" />
                 <text x="558" y="414" fill="#e0f2fe">Pins 5-8 (Cols) &rarr; 2, A0, A1, A2</text>
               </g>
-              <text x="348" y="454" fill="#cbd5e1" font-size="12">Hold keypad facing you (1 2 3 A on top): Pin 1 is leftmost wire.</text>
+              <text x="348" y="454" fill="#cbd5e1" font-size="12">Male-to-Male wires plug straight into the keypad socket!</text>
             </g>
 
             <!-- STEP WIRES -->
@@ -197,30 +203,23 @@
             </g>
 
             <g data-wire-step="2">
-              <path d="M 355 96 L 355 57" fill="none" stroke="#38bdf8" stroke-width="2.5" />
-              <path d="M 378 96 L 378 35" fill="none" stroke="#ef4444" stroke-width="2.5" />
-              <path d="M 426 96 L 426 57" fill="none" stroke="#38bdf8" stroke-width="2.5" />
-              <path d="M 588 96 L 588 35" fill="none" stroke="#ef4444" stroke-width="2.5" />
-              <path d="M 608 96 L 608 57" fill="none" stroke="#38bdf8" stroke-width="2.5" />
-              <path d="M 685 102 L 685 35" fill="none" stroke="#ef4444" stroke-width="2.5" />
-              <path d="M 740 102 L 740 57" fill="none" stroke="#38bdf8" stroke-width="2.5" />
-              <path d="M 655 148 L 625 148 L 625 196 L 402 196" fill="none" stroke="#fbbf24" stroke-width="2.5" />
-              <path d="M 229 183 L 330 183" fill="none" stroke="#facc15" stroke-width="2.5" />
-              <path d="M 229 203 L 315 203 L 315 192 L 330 192" fill="none" stroke="#facc15" stroke-width="2.5" />
-              <path d="M 229 223 L 305 223 L 305 180 L 330 180" fill="none" stroke="#facc15" stroke-width="2.5" />
-              <path d="M 229 243 L 295 243 L 295 168 L 330 168" fill="none" stroke="#facc15" stroke-width="2.5" />
-              <path d="M 229 263 L 285 263 L 285 156 L 330 156" fill="none" stroke="#facc15" stroke-width="2.5" />
-              <path d="M 229 283 L 275 283 L 275 144 L 330 144" fill="none" stroke="#facc15" stroke-width="2.5" />
+              <!-- I2C 4 wires: GND, VCC, SDA(A4), SCL(A5) -->
+              <path d="M 672 118 L 672 57" fill="none" stroke="#38bdf8" stroke-width="3" />
+              <path d="M 700 138 L 700 35" fill="none" stroke="#ef4444" stroke-width="3" />
+              <path d="M 45 385 L 14 385 L 14 485 L 795 485 L 795 158 L 672 158" fill="none" stroke="#facc15" stroke-width="3" />
+              <path d="M 45 405 L 8 405 L 8 492 L 803 492 L 803 178 L 672 178" fill="none" stroke="#fb923c" stroke-width="3" />
             </g>
 
             <g data-wire-step="3">
-              <path d="M 45 365 L 10 365 L 10 475 L 280 475 L 280 272 L 356 272" fill="none" stroke="#f87171" stroke-width="3" />
-              <path d="M 45 385 L 18 385 L 18 485 L 550 485 L 550 272 L 586 272" fill="none" stroke="#34d399" stroke-width="3" />
+              <!-- Buttons: 10 (LOST), 11 (FOUND) -->
+              <path d="M 229 223 L 310 223 L 310 272 L 356 272" fill="none" stroke="#f87171" stroke-width="3" />
+              <path d="M 229 203 L 295 203 L 295 215 L 602 215 L 602 256" fill="none" stroke="#34d399" stroke-width="3" />
             </g>
 
             <g data-wire-step="4">
-              <path d="M 45 405 L 30 405 L 30 462 L 468 462 L 468 295" fill="none" stroke="#ef4444" stroke-width="3" />
-              <path d="M 229 163 L 260 163 L 260 220 L 705 220 L 705 253" fill="none" stroke="#22c55e" stroke-width="3" />
+              <!-- LEDs: 12 (RED), 13 (GREEN) -->
+              <path d="M 229 183 L 275 183 L 275 225 L 468 225 L 468 253" fill="none" stroke="#ef4444" stroke-width="3" />
+              <path d="M 229 163 L 260 163 L 260 208 L 705 208 L 705 253" fill="none" stroke="#22c55e" stroke-width="3" />
             </g>
 
             <g data-wire-step="5">
@@ -236,7 +235,7 @@
 
             <g data-wire-step="6">
               <rect x="6" y="160" width="38" height="54" rx="6" fill="none" stroke="#22c55e" stroke-width="3" />
-              <rect x="344" y="106" width="266" height="62" rx="6" fill="none" stroke="#38bdf8" stroke-width="3" />
+              <rect x="344" y="106" width="258" height="62" rx="6" fill="none" stroke="#38bdf8" stroke-width="3" />
             </g>
           </svg>
         </div>
@@ -289,17 +288,15 @@
         },
         {
           id: 2,
-          short: "2. LCD + Pot",
-          title: "Wire the 16x2 LCD Display & 10kOhm Potentiometer",
-          goal: "Connect the blue LCD screen so it can display LOST/FOUND prompts and pickup messages, plus the potentiometer to make letters sharp.",
-          tip: "If the LCD lights up blue with NO letters later, slowly twist the 10kOhm knob and confirm Pin 5 (RW) is plugged into '-' (GND).",
+          short: "2. I2C LCD (4 Wires)",
+          title: "Wire Your I2C 16x2 LCD (No Soldering Needed!)",
+          goal: "Because your LCD already has the I2C board on the back, you only need 4 wires and NO external potentiometer!",
+          tip: "Your LCD's 4 I2C pins are male pins. Use 4 Male-to-Female jumper wires (female end on LCD, male end on Arduino/breadboard). Only if the text doesn't show later, gently turn the small blue screw on the back of the I2C board.",
           checks: [
-            "LCD Pin 1 (VSS) -> '-' rail | LCD Pin 2 (VDD) -> '+' rail",
-            "LCD Pin 3 (V0) -> Middle pin of 10kOhm Pot (Pot outer pins to '+' and '-')",
-            "LCD Pin 4 (RS) -> Arduino 12 | LCD Pin 5 (RW) -> '-' rail",
-            "LCD Pin 6 (E) -> Arduino 11 (Skip LCD D0, D1, D2, D3)",
-            "LCD D4 -> 10 | D5 -> 9 | D6 -> 8 | D7 -> 7",
-            "LCD Pin 15 (A) -> '+' rail | LCD Pin 16 (K) -> '-' rail"
+            "LCD I2C GND -> Breadboard '-' (GND)",
+            "LCD I2C VCC -> Breadboard '+' (5V)",
+            "LCD I2C SDA -> Arduino A4",
+            "LCD I2C SCL -> Arduino A5"
           ]
         },
         {
@@ -307,10 +304,10 @@
           short: "3. Buttons",
           title: "Connect Red (LOST) & Green (FOUND) Push Buttons",
           goal: "Add the two push buttons so students can choose LOST mode or FOUND mode without resistors.",
-          tip: "For 4-leg buttons, always connect two diagonally opposite legs -- one to the Arduino pin and one to '-' (GND).",
+          tip: "We use pins 10 and 11 (since A4 and A5 are now used by your I2C LCD). For 4-leg buttons, connect two diagonally opposite legs.",
           checks: [
-            "Red LOST Button: Leg 1 -> Arduino A3 | Opposite Leg -> '-' rail",
-            "Green FOUND Button: Leg 1 -> Arduino A4 | Opposite Leg -> '-' rail"
+            "Red LOST Button: Leg 1 -> Arduino 10 | Opposite Leg -> '-' rail",
+            "Green FOUND Button: Leg 1 -> Arduino 11 | Opposite Leg -> '-' rail"
           ]
         },
         {
@@ -318,17 +315,17 @@
           short: "4. LEDs + 220Ohm",
           title: "Connect Red & Green LEDs with 220Ohm Resistors",
           goal: "Add visual LED feedback: Red flashes on invalid pickup/LOST mode; Green lights up on FOUND mode and valid pickup!",
-          tip: "Always check LED legs: LONG leg (+) goes through the 220Ohm resistor to the Arduino pin; SHORT leg (-) goes to '-' (GND).",
+          tip: "Always check LED legs: LONG leg (+) goes through the 220Ohm resistor to Arduino pin 12 or 13; SHORT leg (-) goes to '-' (GND).",
           checks: [
-            "Red LED long leg (+) -> 220Ohm resistor -> Arduino A5 | short leg (-) -> '-' rail",
+            "Red LED long leg (+) -> 220Ohm resistor -> Arduino 12 | short leg (-) -> '-' rail",
             "Green LED long leg (+) -> 220Ohm resistor -> Arduino 13 | short leg (-) -> '-' rail"
           ]
         },
         {
           id: 5,
           short: "5. 4x4 Keypad",
-          title: "Plug In the 4x4 Matrix Keypad (8 Wires)",
-          goal: "Connect the 8 ribbon pins so students can pick Item (1-5), Hidden Zone (1-5), Roll No., and Pickup Code (C).",
+          title: "Plug In the 4x4 Matrix Keypad (8 Male-to-Male Wires)",
+          goal: "Your Male-to-Male jumper wires plug straight from the keypad's 8-hole socket directly into the Arduino!",
           tip: "Hold the keypad facing you ('1 2 3 A' at the top). Count pins 1 to 8 from LEFT to RIGHT cleanly.",
           checks: [
             "Keypad Pin 1 -> Arduino 6 | Pin 2 -> Arduino 5",
@@ -340,15 +337,14 @@
         {
           id: 6,
           short: "6. Upload & Sync",
-          title: "Upload Arduino Code & Start 2-Way USB Bridge",
-          goal: "Flash camfind_box.ino to your Arduino Uno, close Serial Monitor, and link the box directly to your CamFind website.",
-          tip: "If usb_bridge.py says 'Access Denied', close the Arduino IDE Serial Monitor -- only one program can use the COM port at once!",
+          title: "Install I2C + Keypad Libraries, Upload & Run Bridge",
+          goal: "Install both libraries in Arduino IDE, flash camfind_box.ino, close Serial Monitor, and link the box to CamFind.",
+          tip: "If the LCD lights up blue with blank boxes, twist the small blue screw on the back I2C board, OR change 0x27 to 0x3F in camfind_box.ino!",
           checks: [
-            "Arduino IDE: Sketch -> Include Library -> Manage Libraries -> install 'Keypad'",
+            "Arduino IDE -> Library Manager: install 'LiquidCrystal I2C' (Frank de Brabander) AND 'Keypad'",
             "Open hardware/camfind_box.ino -> plug USB -> select Arduino Uno & COM port -> Upload",
-            "Close Serial Monitor! Twist 10kOhm pot until 'CAMFIND DROP BOX' is clear on LCD",
-            "In VS Code PowerShell Terminal 1: python app.py",
-            "In VS Code PowerShell Terminal 2: python hardware/usb_bridge.py"
+            "Close Arduino Serial Monitor! Confirm 'CAMFIND DROP BOX' shows on LCD",
+            "VS Code PowerShell: python hardware/usb_bridge.py --url https://campusfind-jade-nu.vercel.app"
           ]
         }
       ];
