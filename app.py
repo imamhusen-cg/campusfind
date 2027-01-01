@@ -546,12 +546,16 @@ def get_stats():
         lost = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'lost'").fetchone()["cnt"]
         found = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE report_type = 'found'").fetchone()["cnt"]
         returned = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE status = 'Returned'").fetchone()["cnt"]
+        active = conn.execute("SELECT COUNT(*) AS cnt FROM items WHERE status IN ('Active', 'Match Found', 'Ready for Pickup')").fetchone()["cnt"]
+        recovery_rate = round((returned / total) * 100) if total > 0 else 0
         return jsonify(
             {
                 "total_reports": total,
                 "lost_items": lost,
                 "found_items": found,
                 "returned_items": returned,
+                "active_items": active,
+                "recovery_rate": recovery_rate,
             }
         )
     finally:
@@ -564,6 +568,7 @@ def list_items():
     report_type = (request.args.get("type") or "").strip().lower()
     category = (request.args.get("category") or "").strip()
     status_filter = (request.args.get("status") or "").strip()
+    sort_dir = (request.args.get("sort") or "newest").strip().lower()
     limit_param = request.args.get("limit", type=int)
 
     clauses = []
@@ -585,12 +590,13 @@ def list_items():
         params.append(status_filter)
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    order_sql = "ORDER BY id ASC" if sort_dir == "oldest" else "ORDER BY id DESC"
     limit_sql = f"LIMIT {max(1, min(limit_param, 100))}" if limit_param else ""
 
     conn = get_db_connection()
     try:
         rows = conn.execute(
-            f"SELECT * FROM items {where_sql} ORDER BY id DESC {limit_sql}",
+            f"SELECT * FROM items {where_sql} {order_sql} {limit_sql}",
             params,
         ).fetchall()
         return jsonify({"items": [serialize_public_item(r) for r in rows]})
@@ -606,6 +612,63 @@ def get_item_detail(item_id):
         if not row:
             return jsonify({"error": "Item not found."}), 404
         return jsonify({"item": serialize_public_item(row)})
+    finally:
+        conn.close()
+
+
+@app.route("/api/items/<int:item_id>", methods=["DELETE"])
+def delete_item(item_id):
+    """Delete a mistakenly submitted item and clean up related events/images."""
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            return jsonify({"error": "Item not found."}), 404
+
+        conn.execute("UPDATE items SET matched_item_id = NULL WHERE matched_item_id = ?", (item_id,))
+        conn.execute("DELETE FROM hardware_events WHERE item_id = ?", (item_id,))
+        conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+
+        for fname in parse_image_paths(row["image_paths"]):
+            if not fname.startswith("sample/"):
+                conn.execute("DELETE FROM uploaded_images WHERE filename = ?", (fname,))
+                local_path = os.path.join(UPLOAD_FOLDER, fname)
+                if os.path.isfile(local_path):
+                    try:
+                        os.remove(local_path)
+                    except OSError:
+                        pass
+
+        conn.commit()
+        return jsonify({"deleted": True, "id": item_id, "message": f"Deleted {row['reference_code']}."})
+    finally:
+        conn.close()
+
+
+@app.route("/api/items/<int:item_id>/return", methods=["POST"])
+def mark_item_returned(item_id):
+    """Mark an item (and any matched pair) as Returned directly from the portal."""
+    conn = get_db_connection()
+    try:
+        row = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            return jsonify({"error": "Item not found."}), 404
+        if row["status"] == "Returned":
+            return jsonify({"item": serialize_public_item(row), "message": "Already marked Returned."})
+
+        now_iso = datetime.now().isoformat()
+        conn.execute(
+            "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ?",
+            (now_iso, item_id),
+        )
+        if row["matched_item_id"]:
+            conn.execute(
+                "UPDATE items SET status = 'Returned', returned_at = ? WHERE id = ?",
+                (now_iso, row["matched_item_id"]),
+            )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        return jsonify({"item": serialize_public_item(updated), "message": f"{row['reference_code']} marked Returned."})
     finally:
         conn.close()
 

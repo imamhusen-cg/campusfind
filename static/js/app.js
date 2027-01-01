@@ -1,5 +1,5 @@
 /**
- * app.js - Frontend logic for CamFind (Hidden-Zone Auto-Match + 2-Way Hardware Box).
+ * app.js - Frontend logic for CamFind (Smart Campus Lost & Found Portal).
  */
 
 (function () {
@@ -42,7 +42,7 @@
         return map[status] || "bg-slate-200 text-slate-700";
     }
 
-    function placeholderSvg(label = "CamFind Drop Box") {
+    function placeholderSvg(label = "CamFind") {
         return `
             <div class="w-full h-full flex flex-col items-center justify-center bg-slate-100 text-slate-400 p-3">
                 <svg class="w-8 h-8 mb-1" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
@@ -74,7 +74,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // Navigation (SPA Tabs; External links like /hardware-guide work naturally)
+    // Navigation
     // -----------------------------------------------------------------------
     function navigateTo(view) {
         const valid = ["home", "browse", "report"];
@@ -121,7 +121,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // Live Hardware Box Polling + Demo Simulator + Lost Man Match Lookup
+    // Live Hardware Polling + Demo Simulator + Roll-No Check
     // -----------------------------------------------------------------------
     async function pollHardwareBox() {
         try {
@@ -149,19 +149,6 @@
         }
     }
 
-    async function checkBackendHealth() {
-        try {
-            const health = await apiRequest("/api/health");
-            const badge = $("#portalDbBadge");
-            if (badge) {
-                badge.textContent = `${health.database.toUpperCase()} Connected (${health.items_count} items)`;
-            }
-        } catch (err) {
-            const badge = $("#portalDbBadge");
-            if (badge) badge.textContent = "Offline";
-        }
-    }
-
     function setupHardwareControls() {
         $("#liveHardwareViewBtn").addEventListener("click", () => {
             if (state.latestEvent && state.latestEvent.item_id) {
@@ -177,7 +164,6 @@
             await pollHardwareBox();
         });
 
-        // Lost Man Roll-No Check Form
         $("#homeRollCheckForm").addEventListener("submit", async (e) => {
             e.preventDefault();
             const roll = $("#homeRollCheckInput").value.trim();
@@ -222,7 +208,6 @@
             }
         });
 
-        // Simulator 1: Lost Man at Box (Pen + Hidden Zone Canteen + Roll 3045)
         $("#simLostPenBtn").addEventListener("click", async () => {
             try {
                 const res = await apiRequest("/api/hardware/drop", {
@@ -237,7 +222,7 @@
                 if (res.pickup_code) {
                     showToast(`Auto-Matched! Pickup Code: ${res.pickup_code}`, "success");
                 } else {
-                    showToast("Box LOST logged (#3045, hidden zone saved).", "info");
+                    showToast("LOST logged (#3045, hidden zone saved).", "info");
                 }
                 $("#homeRollCheckInput").value = "3045";
                 await pollHardwareBox();
@@ -247,7 +232,6 @@
             }
         });
 
-        // Simulator 2: Found Man at Box (Pen + Hidden Zone Canteen)
         $("#simFoundPenBtn").addEventListener("click", async () => {
             try {
                 const res = await apiRequest("/api/hardware/drop", {
@@ -266,7 +250,6 @@
             }
         });
 
-        // Simulator 3: Box Pickup Code Verification
         $("#simVerifyForm").addEventListener("submit", async (e) => {
             e.preventDefault();
             const code = $("#simPickupInput").value.trim();
@@ -277,7 +260,7 @@
                     body: JSON.stringify({ pickup_code: code }),
                 });
                 $("#simPickupInput").value = "";
-                showToast(`GREEN LED! ${res.title} marked Returned.`, "success");
+                showToast(`Verified! ${res.title} marked Returned.`, "success");
                 await pollHardwareBox();
                 await loadHome();
             } catch (err) {
@@ -287,9 +270,29 @@
     }
 
     // -----------------------------------------------------------------------
-    // Item Cards (Privacy-First: Hidden Zone is NEVER shown!)
+    // Delete Item Helper (Used on Browse Cards & Item Modal)
     // -----------------------------------------------------------------------
-    function renderItemCard(item) {
+    async function handleDeleteItem(itemId, refCode) {
+        if (!window.confirm(`Delete ${refCode || "this item"}? This cannot be undone.`)) {
+            return false;
+        }
+        try {
+            const res = await apiRequest(`/api/items/${itemId}`, { method: "DELETE" });
+            showToast(res.message || "Item deleted.", "success");
+            await pollHardwareBox();
+            if (state.currentView === "browse") await loadBrowse();
+            if (state.currentView === "home") await loadHome();
+            return true;
+        } catch (err) {
+            showToast(err.message, "error");
+            return false;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Item Cards
+    // -----------------------------------------------------------------------
+    function renderItemCard(item, showDelete = false) {
         const typeLabel = item.report_type === "found" ? "Found" : "Lost";
         const typeBadge = item.report_type === "found" ? "bg-teal-100 text-teal-800" : "bg-red-100 text-red-800";
         const statusBadge = getStatusBadge(item.status);
@@ -309,6 +312,10 @@
             actionLabel = "Locked (2 Wrong Tries)";
         }
 
+        const deleteBtnHtml = showDelete
+            ? `<button type="button" class="card-delete-btn px-2.5 py-1 rounded-md bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-semibold transition" data-id="${item.id}" data-ref="${escapeHtml(item.reference_code)}">Delete</button>`
+            : `<span class="text-[11px] text-slate-400">${escapeHtml(item.item_date)}</span>`;
+
         return `
             <article class="group item-card-btn cursor-pointer bg-white border border-slate-200 hover:border-indigo-300 rounded-xl overflow-hidden shadow-sm hover:shadow-md hover:-translate-y-0.5 transition flex flex-col" data-id="${item.id}">
                 <div class="h-44 bg-slate-100 border-b border-slate-200 overflow-hidden">${photoHtml}</div>
@@ -324,9 +331,9 @@
                     <h3 class="text-base font-bold text-indigo-950">${escapeHtml(item.title)}</h3>
                     <p class="text-xs text-slate-600">${escapeHtml(item.category)} &bull; <span class="text-teal-700 font-medium">Zone Hidden</span></p>
                     <p class="text-sm text-slate-700 line-clamp-2">${escapeHtml(item.description)}</p>
-                    <div class="mt-auto pt-2.5 border-t border-slate-100 flex items-center justify-between">
+                    <div class="mt-auto pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
                         <span class="text-xs font-semibold text-indigo-900">${actionLabel}</span>
-                        <span class="text-[11px] text-slate-400">${escapeHtml(item.item_date)}</span>
+                        ${deleteBtnHtml}
                     </div>
                 </div>
             </article>
@@ -336,6 +343,12 @@
     function attachCardClicks(container) {
         container.querySelectorAll(".item-card-btn").forEach((card) => {
             card.addEventListener("click", () => openItemModal(Number(card.dataset.id)));
+        });
+        container.querySelectorAll(".card-delete-btn").forEach((btn) => {
+            btn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                handleDeleteItem(Number(btn.dataset.id), btn.dataset.ref);
+            });
         });
     }
 
@@ -350,9 +363,14 @@
             $("#statFound").textContent = stats.found_items;
             $("#statReturned").textContent = stats.returned_items;
 
+            const pct = stats.recovery_rate || 0;
+            $("#heroRecoveryPct").textContent = `${pct}% Recovered`;
+            $("#heroRecoveryBar").style.width = `${pct}%`;
+            $("#heroActiveCount").textContent = stats.active_items ?? 0;
+
             const data = await apiRequest("/api/items?limit=3");
             const grid = $("#recentItemsGrid");
-            grid.innerHTML = (data.items || []).map(renderItemCard).join("");
+            grid.innerHTML = (data.items || []).map((it) => renderItemCard(it, false)).join("");
             attachCardClicks(grid);
         } catch (err) {
             console.error(err);
@@ -365,10 +383,12 @@
         const type = $("#filterType").value;
         const cat = $("#filterCategory").value;
         const status = $("#filterStatus").value;
+        const sort = $("#filterSort").value;
         if (q) params.set("q", q);
         if (type) params.set("type", type);
         if (cat) params.set("category", cat);
         if (status) params.set("status", status);
+        if (sort) params.set("sort", sort);
 
         try {
             const data = await apiRequest(`/api/items?${params.toString()}`);
@@ -383,11 +403,20 @@
                 return;
             }
             empty.classList.add("hidden");
-            grid.innerHTML = items.map(renderItemCard).join("");
+            grid.innerHTML = items.map((it) => renderItemCard(it, true)).join("");
             attachCardClicks(grid);
         } catch (err) {
             showToast("Failed to load items.", "error");
         }
+    }
+
+    function updateQuickPills(activeKey) {
+        $$(".quick-pill").forEach((b) => {
+            const on = b.dataset.quick === activeKey;
+            b.className = on
+                ? "quick-pill px-3 py-1 rounded-full text-xs font-semibold bg-indigo-900 text-white"
+                : "quick-pill px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200";
+        });
     }
 
     function setupBrowse() {
@@ -395,20 +424,45 @@
             clearTimeout(state.searchTimer);
             state.searchTimer = setTimeout(loadBrowse, 250);
         });
-        $("#filterType").addEventListener("change", loadBrowse);
+        $("#filterType").addEventListener("change", () => {
+            updateQuickPills($("#filterType").value || "all");
+            loadBrowse();
+        });
         $("#filterCategory").addEventListener("change", loadBrowse);
         $("#filterStatus").addEventListener("change", loadBrowse);
+        $("#filterSort").addEventListener("change", loadBrowse);
+
+        $$(".quick-pill").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const q = btn.dataset.quick;
+                updateQuickPills(q);
+                if (q === "all") {
+                    $("#filterType").value = "";
+                    $("#filterStatus").value = "";
+                } else if (q === "lost" || q === "found") {
+                    $("#filterType").value = q;
+                    $("#filterStatus").value = "";
+                } else if (q === "returned") {
+                    $("#filterType").value = "";
+                    $("#filterStatus").value = "Returned";
+                }
+                loadBrowse();
+            });
+        });
+
         $("#clearFiltersBtn").addEventListener("click", () => {
             $("#searchInput").value = "";
             $("#filterType").value = "";
             $("#filterCategory").value = "";
             $("#filterStatus").value = "";
+            $("#filterSort").value = "newest";
+            updateQuickPills("all");
             loadBrowse();
         });
     }
 
     // -----------------------------------------------------------------------
-    // Report Online Form (with Hidden Zone, Roll No. & Drag-Drop Photos)
+    // Report Online Form
     // -----------------------------------------------------------------------
     function updateTypeCards() {
         const type = document.querySelector('input[name="report_type"]:checked').value;
@@ -543,7 +597,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // Item Modal, Multi-Photo Switcher & Hidden-Zone Anti-Cheat Claim
+    // Item Modal: Claim, Mark Returned & Delete
     // -----------------------------------------------------------------------
     async function openItemModal(itemId) {
         state.activeModalItemId = itemId;
@@ -577,6 +631,8 @@
             $("#modalDate").textContent = item.item_date;
             $("#modalStatus").textContent = item.status;
             $("#modalDescription").textContent = item.description;
+            $("#modalDeleteBtn").dataset.ref = item.reference_code;
+            $("#modalReturnBtn").classList.toggle("hidden", item.status === "Returned");
 
             const urls = item.image_urls || [];
             $("#modalMainImageWrap").innerHTML = urls.length
@@ -627,6 +683,27 @@
         $("#modalCloseBtn").addEventListener("click", () => $("#itemModal").classList.add("hidden"));
         $("#itemModal").addEventListener("click", (e) => {
             if (e.target === $("#itemModal")) $("#itemModal").classList.add("hidden");
+        });
+
+        $("#modalDeleteBtn").addEventListener("click", async () => {
+            if (!state.activeModalItemId) return;
+            const deleted = await handleDeleteItem(state.activeModalItemId, $("#modalDeleteBtn").dataset.ref);
+            if (deleted) $("#itemModal").classList.add("hidden");
+        });
+
+        $("#modalReturnBtn").addEventListener("click", async () => {
+            if (!state.activeModalItemId) return;
+            try {
+                const res = await apiRequest(`/api/items/${state.activeModalItemId}/return`, { method: "POST" });
+                showToast(res.message || "Marked Returned.", "success");
+                $("#modalStatus").textContent = "Returned";
+                $("#modalReturnBtn").classList.add("hidden");
+                $("#modalClaimSection").classList.add("hidden");
+                if (state.currentView === "browse") await loadBrowse();
+                if (state.currentView === "home") await loadHome();
+            } catch (err) {
+                showToast(err.message, "error");
+            }
         });
 
         $("#claimForm").addEventListener("submit", async (e) => {
@@ -680,7 +757,6 @@
         const hash = window.location.hash.replace("#", "");
         navigateTo(hash || "home");
 
-        checkBackendHealth();
         pollHardwareBox();
         setInterval(pollHardwareBox, 2000);
     }
