@@ -105,20 +105,20 @@
                         <h2 class="text-xs font-bold text-indigo-950 uppercase tracking-wide mb-3.5">How Lost &amp; Found Connect</h2>
                         <ol class="space-y-3 text-sm text-slate-700">
                             <li class="flex gap-3 items-start">
-                                <span class="w-6 h-6 rounded-full bg-red-600 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">1</span>
-                                <span><strong>Lost Man (Red):</strong> Press <strong>LOST</strong> &rarr; Item (1&ndash;5) &rarr; Hidden Zone (1&ndash;5) &rarr; Roll No. &rarr; <strong>#</strong>.</span>
+                                <span class="w-6 h-6 rounded-full bg-red-600 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">A</span>
+                                <span><strong>Lost Man (Key A):</strong> Press <strong>A</strong> &rarr; Item (1&ndash;5) &rarr; Hidden Zone (1&ndash;5) &rarr; Roll No. &rarr; <strong>#</strong>.</span>
                             </li>
                             <li class="flex gap-3 items-start">
-                                <span class="w-6 h-6 rounded-full bg-teal-600 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">2</span>
-                                <span><strong>Found Man (Green):</strong> Press <strong>FOUND</strong> &rarr; Item (1&ndash;5) &rarr; Hidden Zone (1&ndash;5) &rarr; <strong>#</strong> &amp; drop in box.</span>
+                                <span class="w-6 h-6 rounded-full bg-teal-600 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">B</span>
+                                <span><strong>Found Man (Key B):</strong> Press <strong>B</strong> &rarr; Item (1&ndash;5) &rarr; Hidden Zone (1&ndash;5) &rarr; <strong>#</strong> &amp; drop in box.</span>
                             </li>
                             <li class="flex gap-3 items-start">
                                 <span class="w-6 h-6 rounded-full bg-indigo-900 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">3</span>
                                 <span><strong>Auto-Match or Claim:</strong> Same Item + Zone unlocks a <strong>4-digit Pickup Code</strong> (2 tries max to stop guessing).</span>
                             </li>
                             <li class="flex gap-3 items-start">
-                                <span class="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">4</span>
-                                <span><strong>Collect at Box:</strong> Press <strong>C</strong> &rarr; code &rarr; <strong>#</strong>. Green LED verifies pickup &amp; marks Returned!</span>
+                                <span class="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">C</span>
+                                <span><strong>Collect at Box (Key C):</strong> Press <strong>C</strong> &rarr; code &rarr; <strong>#</strong>. LCD shows <strong>VALID! TAKE ITEM</strong> &amp; marks Returned!</span>
                             </li>
                         </ol>
                     </div>
@@ -161,12 +161,12 @@
 
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
                         <button type="button" id="simLostPenBtn" class="px-3.5 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-800 text-xs font-semibold text-left transition">
-                            <span class="block text-[11px] uppercase tracking-wide text-red-600">Step 1 &bull; Lost Man</span>
-                            Sim Red LOST Box (Pen, Canteen, #3045)
+                            <span class="block text-[11px] uppercase tracking-wide text-red-600">Key A &bull; Lost Man</span>
+                            Sim LOST (Pen, Canteen, #3045)
                         </button>
                         <button type="button" id="simFoundPenBtn" class="px-3.5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-900 text-xs font-semibold text-left transition">
-                            <span class="block text-[11px] uppercase tracking-wide text-teal-700">Step 2 &bull; Found Man</span>
-                            Sim Green FOUND Box (Pen, Canteen)
+                            <span class="block text-[11px] uppercase tracking-wide text-teal-700">Key B &bull; Found Man</span>
+                            Sim FOUND (Pen, Canteen)
                         </button>
                         <form id="simVerifyForm" class="flex items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
                             <input type="text" id="simPickupInput" maxlength="4" placeholder="4-digit code" class="flex-1 min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono bg-white">

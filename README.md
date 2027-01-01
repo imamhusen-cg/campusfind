@@ -1,14 +1,14 @@
-# CamFind — Hidden-Zone Auto-Match + 2-Way Hardware Box
+# CamFind — Hidden-Zone Auto-Match + 2-Way Minimal Hardware Box
 
-A zero-admin **Hardware + Software** college project connecting an **Arduino Uno Drop Box** directly to a **Flask + SQLite/PostgreSQL** web portal where **both Lost and Found students** can log items safely.
+A zero-admin **Hardware + Software** college project connecting a minimal **Arduino Uno + I2C LCD + 4×4 Keypad + Breadboard** setup directly to a **Flask + SQLite/PostgreSQL** web portal.
 
-## How Hidden-Zone Auto-Match Works
-1. **Lost Man (`Red LOST Button` or Website):** Selects Item (`1–5`), Hidden Campus Zone (`1–5`), and Roll No. (`3045`). The Campus Zone stays hidden from public listings.
-2. **Found Man (`Green FOUND Button` or Website):** Selects Item (`1–5`), Hidden Campus Zone (`1–5`), and drops the item in the box.
-3. **Auto-Match or Anti-Cheat Claim:**
-   - If a Lost report and Found item share the same **Category + Hidden Campus Zone**, the portal automatically links them (`Match Found`) and unlocks a **4-digit Pickup Code** for that Roll No.
-   - Otherwise, the owner opens **Browse & Claim**, enters their **Roll No.** and selects the **Hidden Campus Zone** (max **2 attempts** before locking) to get the 4-digit Pickup Code.
-4. **2-Way Box Pickup (`C` Key):** Owner presses **C** → types the 4-digit Pickup Code → **#** on the Arduino box. The **Green LED** lights up (`VALID! TAKE ITEM`) and the website marks the item **Returned**.
+## How the Minimal Hardware Works (No Buttons/LEDs/Resistors Needed)
+- **Key `A` (Lost Man):** `A` → Item (`1–5`) → Hidden Campus Zone (`1–5`) → Roll Digits (`0–9`) → `#`.
+- **Key `B` (Found Man):** `B` → Item (`1–5`) → Hidden Campus Zone (`1–5`) → `#` → drop item in box.
+- **Auto-Match or Anti-Cheat Claim:**
+  - If a Lost report and Found item share the same **Category + Hidden Campus Zone**, the portal automatically links them (`Match Found`) and unlocks a **4-digit Pickup Code** for that Roll No.
+  - Otherwise, the owner opens **Browse & Claim**, enters their **Roll No.** and selects the **Hidden Campus Zone** (max **2 attempts** before locking) to get the 4-digit Pickup Code.
+- **Key `C` (Pickup Verification):** Owner presses **`C`** → enters 4-digit Pickup Code → **`#`**. The LCD displays **`VALID! TAKE ITEM`** and the website marks the item **Returned**.
 
 ---
 
@@ -17,16 +17,15 @@ A zero-admin **Hardware + Software** college project connecting an **Arduino Uno
 ### 1. Start the Website
 ```powershell
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
 python app.py
 ```
-Open **http://127.0.0.1:5000** in your browser.
+Open **http://127.0.0.1:5000** (and visual wiring guide at **http://127.0.0.1:5000/hardware-guide**).
 
-### 2. Connect the Arduino Box (2-Way USB Bridge)
-Upload `hardware/camfind_box.ino` to your Arduino Uno, keep it plugged in via USB, and run:
+### 2. Upload Sketch & Start 2-Way USB Bridge
 ```powershell
+$sk = "$env:TEMP\camfind_box"; New-Item -ItemType Directory -Force -Path $sk | Out-Null
+Copy-Item "hardware\camfind_box.ino" "$sk\camfind_box.ino" -Force
+arduino-cli compile --fqbn arduino:avr:uno -u -p COM3 $sk
 .\.venv\Scripts\Activate.ps1
-pip install -r hardware/requirements_hardware.txt
 python hardware/usb_bridge.py
 ```
-*(Or point directly to your deployed Vercel site: `python hardware/usb_bridge.py --url https://campusfind-jade-nu.vercel.app`)*
