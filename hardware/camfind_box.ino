@@ -1,24 +1,25 @@
 /*
- * camfind_box.ino - Minimal 2-Way Arduino Uno sketch for CamFind Drop Box
+ * camfind_box.ino - Reliable 2-Way Arduino Uno sketch for CamFind Drop Box
  *
- * Components Used (No external buttons, LEDs, or resistors needed!):
+ * Components Used (Minimal 4-Part Setup):
  *   1. Arduino Uno
  *   2. I2C 16x2 LCD Display (GND->GND, VCC->5V, SDA->A4, SCL->A5)
  *   3. 4x4 Matrix Keypad (Rows->6,5,4,3 | Cols->2,A0,A1,A2)
  *   4. Breadboard (shared +5V and -GND rails)
  *
  * Keypad Controls:
- *   Press 'A' -> LOST Mode  : Item (1-5) -> Hidden Zone (1-5) -> Roll Digits (0-9) -> #
- *   Press 'B' -> FOUND Mode : Item (1-5) -> Hidden Zone (1-5) -> #
- *   Press 'C' -> PICKUP Mode: 4-Digit Pickup Code -> #
- *   Press '*' -> Back / Cancel
+ *   A -> LOST Mode   (Item 1-5 -> Zone 1-5 -> Roll 0-9 -> #)
+ *   B -> FOUND Mode  (Item 1-5 -> Zone 1-5 -> #)
+ *   C -> PICKUP Mode (4-Digit Pickup Code -> #)
+ *   * -> Back / Delete 1 digit
+ *   D -> Cancel / Reset to Home screen
  */
 
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 #include <Keypad.h>
 
-LiquidCrystal_I2C lcd(0x27, 16, 2);  // Change 0x27 to 0x3F if text doesn't appear
+LiquidCrystal_I2C *lcd = nullptr;
 
 const byte ROWS = 4;
 const byte COLS = 4;
@@ -39,6 +40,22 @@ String itemCode = "";
 String zoneCode = "";
 String inputBuf = "";
 
+uint8_t detectI2cLcdAddress() {
+  Wire.begin();
+  Wire.setWireTimeout(25000, true);
+  Wire.setClock(100000);
+  uint8_t preferred[2] = {0x27, 0x3F};
+  for (int i = 0; i < 2; i++) {
+    Wire.beginTransmission(preferred[i]);
+    if (Wire.endTransmission() == 0) return preferred[i];
+  }
+  for (uint8_t addr = 0x20; addr <= 0x3F; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) return addr;
+  }
+  return 0;
+}
+
 String zoneLabel(String code) {
   if (code == "1") return "1:Library";
   if (code == "2") return "2:Canteen";
@@ -49,11 +66,12 @@ String zoneLabel(String code) {
 }
 
 void showNotice(String line1, String line2, unsigned long waitMs) {
-  lcd.clear();
-  lcd.setCursor(0, 0);
-  lcd.print(line1);
-  lcd.setCursor(0, 1);
-  lcd.print(line2);
+  if (!lcd) return;
+  lcd->clear();
+  lcd->setCursor(0, 0);
+  lcd->print(line1);
+  lcd->setCursor(0, 1);
+  lcd->print(line2);
   delay(waitMs);
 }
 
@@ -63,44 +81,46 @@ void showWelcome() {
   itemCode = "";
   zoneCode = "";
   inputBuf = "";
-  lcd.clear();
-  lcd.setCursor(0, 0);
-  lcd.print("A=LOST   B=FOUND");
-  lcd.setCursor(0, 1);
-  lcd.print("C=PICKUP CODE");
+  if (!lcd) return;
+  lcd->clear();
+  lcd->setCursor(0, 0);
+  lcd->print("A=LOST   B=FOUND");
+  lcd->setCursor(0, 1);
+  lcd->print("C=PICKUP CODE");
 }
 
 void showStepPrompt() {
-  lcd.clear();
+  if (!lcd) return;
+  lcd->clear();
   if (mode == "COLLECT") {
-    lcd.setCursor(0, 0);
-    lcd.print("PICKUP CODE + #");
-    lcd.setCursor(0, 1);
-    lcd.print("Code: " + inputBuf);
+    lcd->setCursor(0, 0);
+    lcd->print("PICKUP CODE + #");
+    lcd->setCursor(0, 1);
+    lcd->print("Code: " + inputBuf);
     return;
   }
 
   if (step == 1) {
-    lcd.setCursor(0, 0);
-    lcd.print(mode + ": Item 1-5");
-    lcd.setCursor(0, 1);
-    lcd.print("1Pn2Tc3Bt4ID 5Ot");
+    lcd->setCursor(0, 0);
+    lcd->print(mode + ": Item 1-5");
+    lcd->setCursor(0, 1);
+    lcd->print("1Pn2Tc3Bt4ID 5Ot");
   } else if (step == 2) {
-    lcd.setCursor(0, 0);
+    lcd->setCursor(0, 0);
     if (mode == "FOUND" && zoneCode.length() > 0) {
-      lcd.print("Zone:" + zoneLabel(zoneCode));
-      lcd.setCursor(0, 1);
-      lcd.print("#=Send | *=Back");
+      lcd->print("Zone:" + zoneLabel(zoneCode));
+      lcd->setCursor(0, 1);
+      lcd->print("#=Send | *=Back");
     } else {
-      lcd.print("Zone? 1Lb 2Cn");
-      lcd.setCursor(0, 1);
-      lcd.print("3Mn 4Lab 5Cls");
+      lcd->print("Zone? 1Lb 2Cn");
+      lcd->setCursor(0, 1);
+      lcd->print("3Mn 4Lab 5Cls");
     }
   } else if (step == 3) {
-    lcd.setCursor(0, 0);
-    lcd.print("Roll Digits + #");
-    lcd.setCursor(0, 1);
-    lcd.print("Roll: " + inputBuf);
+    lcd->setCursor(0, 0);
+    lcd->print("Roll Digits + #");
+    lcd->setCursor(0, 1);
+    lcd->print("Roll: " + inputBuf);
   }
 }
 
@@ -118,9 +138,11 @@ String readSerialReply(unsigned long timeoutMs) {
 }
 
 void handleDropResponse() {
-  lcd.clear();
-  lcd.setCursor(0, 0);
-  lcd.print("Syncing Portal..");
+  if (lcd) {
+    lcd->clear();
+    lcd->setCursor(0, 0);
+    lcd->print("Syncing Portal..");
+  }
   String reply = readSerialReply(4500);
 
   if (reply.startsWith("MATCH|")) {
@@ -138,9 +160,11 @@ void handleDropResponse() {
 }
 
 void handleVerifyResponse() {
-  lcd.clear();
-  lcd.setCursor(0, 0);
-  lcd.print("Checking code...");
+  if (lcd) {
+    lcd->clear();
+    lcd->setCursor(0, 0);
+    lcd->print("Checking code...");
+  }
   String reply = readSerialReply(4500);
 
   if (reply.startsWith("OK|")) {
@@ -155,8 +179,21 @@ void handleVerifyResponse() {
 
 void setup() {
   Serial.begin(9600);
-  lcd.init();
-  lcd.backlight();
+  delay(200);
+  keypad.setDebounceTime(25);
+  keypad.setHoldTime(200);
+
+  uint8_t addr = detectI2cLcdAddress();
+  if (addr != 0) {
+    Serial.print("INFO|I2C_LCD_FOUND=0x");
+    Serial.println(addr, HEX);
+    lcd = new LiquidCrystal_I2C(addr, 16, 2);
+  } else {
+    Serial.println("INFO|I2C_LCD_NOT_FOUND");
+    lcd = new LiquidCrystal_I2C(0x27, 16, 2);
+  }
+  lcd->init();
+  lcd->backlight();
   showWelcome();
 }
 
@@ -164,7 +201,15 @@ void loop() {
   char key = keypad.getKey();
   if (!key) return;
 
-  // Mode Keys: A = LOST, B = FOUND, C = PICKUP
+  Serial.print("KEY|");
+  Serial.println(key);
+
+  if (key == 'D') {
+    showNotice("Cancelled!", "Returning Home..", 600);
+    showWelcome();
+    return;
+  }
+
   if (key == 'A') {
     mode = "LOST";
     step = 1;
@@ -194,7 +239,7 @@ void loop() {
   }
 
   if (mode == "") {
-    showNotice("Press A=LOST", "B=FOUND C=PICKUP", 1300);
+    showNotice("Press A=LOST", "B=FOUND C=PICKUP", 1100);
     showWelcome();
     return;
   }
@@ -222,7 +267,7 @@ void loop() {
   if (key == '#') {
     if (mode == "COLLECT") {
       if (inputBuf.length() != 4) {
-        showNotice("Enter 4 digits!", "Try again...", 1100);
+        showNotice("Enter 4 digits!", "Try again...", 1000);
         showStepPrompt();
         return;
       }
@@ -239,7 +284,7 @@ void loop() {
 
     if (mode == "LOST" && step == 3) {
       if (inputBuf.length() < 3) {
-        showNotice("Need 3+ digits!", "Enter Roll No.", 1100);
+        showNotice("Need 3+ digits!", "Enter Roll No.", 1000);
         showStepPrompt();
         return;
       }
@@ -247,6 +292,9 @@ void loop() {
       handleDropResponse();
       return;
     }
+
+    showNotice("Pick 1-5 first!", "Then press #", 900);
+    showStepPrompt();
     return;
   }
 
@@ -254,30 +302,46 @@ void loop() {
     if (inputBuf.length() < 4 && key >= '0' && key <= '9') {
       inputBuf += key;
       showStepPrompt();
+    } else {
+      showNotice("Digits 0-9 only!", "4 digits + #", 800);
+      showStepPrompt();
     }
     return;
   }
 
-  if (step == 1 && key >= '1' && key <= '5') {
-    itemCode = String(key);
-    step = 2;
-    showStepPrompt();
-    return;
-  }
-
-  if (step == 2 && key >= '1' && key <= '5') {
-    zoneCode = String(key);
-    if (mode == "LOST") {
-      step = 3;
-      inputBuf = "";
+  if (step == 1) {
+    if (key >= '1' && key <= '5') {
+      itemCode = String(key);
+      step = 2;
+      showStepPrompt();
+    } else {
+      showNotice("Use keys 1 to 5!", "Choose Item", 800);
+      showStepPrompt();
     }
-    showStepPrompt();
     return;
   }
 
-  if (mode == "LOST" && step == 3 && inputBuf.length() < 8) {
-    if (key >= '0' && key <= '9') {
+  if (step == 2) {
+    if (key >= '1' && key <= '5') {
+      zoneCode = String(key);
+      if (mode == "LOST") {
+        step = 3;
+        inputBuf = "";
+      }
+      showStepPrompt();
+    } else {
+      showNotice("Use keys 1 to 5!", "Choose Zone", 800);
+      showStepPrompt();
+    }
+    return;
+  }
+
+  if (mode == "LOST" && step == 3) {
+    if (inputBuf.length() < 8 && key >= '0' && key <= '9') {
       inputBuf += key;
+      showStepPrompt();
+    } else if (key < '0' || key > '9') {
+      showNotice("Digits 0-9 only!", "Enter Roll No.", 800);
       showStepPrompt();
     }
   }
