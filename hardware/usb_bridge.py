@@ -123,24 +123,30 @@ def main():
     args = parser.parse_args()
 
     check_portal_health(args.url)
+    print("Waiting for Arduino USB connection (auto-reconnect enabled)...")
 
-    port = args.port or find_arduino_port()
-    if not port:
-        print("No Arduino / USB serial port found. Plug in the Arduino USB cable and try again.")
-        raise SystemExit(1)
+    while True:
+        port = args.port or find_arduino_port()
+        if not port:
+            time.sleep(2)
+            continue
 
-    print(f"2-Way CamFind Bridge connected on {port} -> {args.url}")
-    with serial.Serial(port, args.baud, timeout=1) as ser:
-        time.sleep(2)
-        print("Ready! Waiting for DROP (FOUND/LOST) or VERIFY signals from the box...")
-        while True:
-            raw = ser.readline().decode("utf-8", errors="ignore").strip()
-            if not raw:
-                continue
-            print(f"[ARDUINO] {raw}")
-            reply = process_serial_line(raw, args.url)
-            if reply:
-                ser.write(reply.encode("utf-8"))
+        try:
+            with serial.Serial(port, args.baud, timeout=1) as ser:
+                time.sleep(2)
+                print(f"2-Way CamFind Bridge connected on {port} -> {args.url}")
+                print("Ready! Waiting for DROP (FOUND/LOST) or VERIFY signals from the box...")
+                while True:
+                    raw = ser.readline().decode("utf-8", errors="ignore").strip()
+                    if not raw:
+                        continue
+                    print(f"[ARDUINO] {raw}")
+                    reply = process_serial_line(raw, args.url)
+                    if reply:
+                        ser.write(reply.encode("utf-8"))
+        except (serial.SerialException, OSError) as exc:
+            print(f"[WARN] Serial connection lost ({exc}). Retrying in 2s...")
+            time.sleep(2)
 
 
 if __name__ == "__main__":
