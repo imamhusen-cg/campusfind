@@ -30,8 +30,8 @@ char keys[ROWS][COLS] = {
   {'*', '0', '#', 'D'}
 };
 
-byte rowPins[ROWS] = {6, 5, 4, 3};
-byte colPins[COLS] = {2, A0, A1, A2};
+byte rowPins[ROWS] = {A2, A1, A0, 2};
+byte colPins[COLS] = {3, 4, 5, 6};
 Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
 
 String mode = "";        // "LOST", "FOUND", or "COLLECT"
@@ -104,7 +104,7 @@ void showStepPrompt() {
     lcd->setCursor(0, 0);
     lcd->print(mode + ": Item 1-5");
     lcd->setCursor(0, 1);
-    lcd->print("1Pn2Tc3Bt4ID 5Ot");
+    lcd->print("1Pn 2Tc 3Bt 4ID 5Ot");
   } else if (step == 2) {
     lcd->setCursor(0, 0);
     if (mode == "FOUND" && zoneCode.length() > 0) {
